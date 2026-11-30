@@ -1,4 +1,4 @@
-﻿import { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowLeft, ArrowRight, Volume2 } from 'lucide-react'
 import { HangulCanvas } from '../components/HangulCanvas'
 import { DoneCard } from '../components/DoneCard'
@@ -9,6 +9,10 @@ import { speak, prepareSentences } from '../lib/speech'
 import { useApp } from '../store'
 import { CONJUGATION_KEYS, CONJUGATION_LABELS, type ConjugationKey, type WordItem } from '../types'
 import { SlowButton } from '../components/SlowButton'
+import { SelectionPicker } from '../components/SelectionPicker'
+import { resolveSelection, type Selection } from '../lib/selection'
+import { WEAK_FOLDER } from '../lib/srs'
+import { conjKey, isConjugable, weakConjKeys } from '../lib/conjWeak'
 
 type Show = 'de' | 'ko' | 'both'
 type Mode = 'learn' | 'test'
@@ -39,7 +43,8 @@ function BaseWord({ word, show, size = 'text-4xl' }: { word: WordItem; show: Sho
 }
 
 export function ConjugationTrainer({ onDashboard }: { onDashboard: () => void }) {
-  const { words, settings } = useApp()
+  const { words, folders, settings, conjLog, recordConj, reviseConj } = useApp()
+  const [selection, setSelection] = useState<Selection>({ mode: 'folders', ids: [] })
   const [forms, setForms] = useState<ConjugationKey[]>(settings.activeConjugations)
   const [show, setShow] = useState<Show>('de')
   const [mode, setMode] = useState<Mode>('test')
@@ -49,14 +54,26 @@ export function ConjugationTrainer({ onDashboard }: { onDashboard: () => void })
   const [idx, setIdx] = useState(0)
   const [learnDone, setLearnDone] = useState(false)
 
-  const pool = useMemo<Pair[]>(
-    () =>
-      words
-        .filter((w) => w.wordType === 'verb' || w.wordType === 'adjective')
-        .flatMap((word) => forms.filter((form) => word.conjugations?.[form]).map((form) => ({ word, form, answer: word.conjugations![form]! }))),
-    [words, forms],
-  )
+  // Nur Verben und Adjektive; „Noch unsicher“ gilt hier je Form und kommt aus dem Beugungs-Protokoll
+  const conjWords = useMemo(() => words.filter(isConjugable), [words])
+  const weakPairs = useMemo<Pair[]>(() => {
+    const keys = weakConjKeys(conjLog, conjWords)
+    return conjWords.flatMap((word) =>
+      forms.filter((form) => word.conjugations?.[form] && keys.has(conjKey(word.id, form))).map((form) => ({ word, form, answer: word.conjugations![form]! })),
+    )
+  }, [conjLog, conjWords, forms])
+  const pool = useMemo<Pair[]>(() => {
+    const wantWeak = selection.mode === 'folders' && selection.ids.includes(WEAK_FOLDER)
+    const sel: Selection = selection.mode === 'folders' ? { mode: 'folders', ids: selection.ids.filter((id) => id !== WEAK_FOLDER) } : selection
+    const list = resolveSelection(sel, conjWords, folders).flatMap((word) =>
+      forms.filter((form) => word.conjugations?.[form]).map((form) => ({ word, form, answer: word.conjugations![form]! })),
+    )
+    if (!wantWeak) return list
+    const seen = new Set(list.map((p) => conjKey(p.word.id, p.form)))
+    return [...list, ...weakPairs.filter((p) => !seen.has(conjKey(p.word.id, p.form)))]
+  }, [selection, conjWords, folders, forms, weakPairs])
 
+  const taskCount = mode === 'test' ? Math.min(pool.length, count || pool.length) : pool.length
   const toggle = (k: ConjugationKey) =>
     setForms((f) => (f.includes(k) ? (f.length > 1 ? f.filter((x) => x !== k) : f) : CONJUGATION_KEYS.filter((x) => x === k || f.includes(x))))
 
@@ -75,6 +92,8 @@ export function ConjugationTrainer({ onDashboard }: { onDashboard: () => void })
         prompt: `${CONJUGATION_LABELS[p.form].label}: ${p.word.korean} (${p.word.german})`,
         solution: p.answer,
         audio: [p.answer],
+        record: (ok) => recordConj(p.word.id, p.form, ok),
+        revise: (ok) => reviseConj(p.word.id, p.form, ok),
         render: (a) => (
           <WriteQuestion
             {...a}
@@ -179,6 +198,19 @@ export function ConjugationTrainer({ onDashboard }: { onDashboard: () => void })
   return (
     <div>
       <div className="space-y-6">
+        <Group title="Welche Wörter?">
+          <SelectionPicker
+            value={selection}
+            onChange={setSelection}
+            words={conjWords}
+            folders={folders}
+            modes={['folders', 'tags', 'words']}
+            weakCount={weakPairs.length}
+            hideEmpty
+          />
+          {selection.mode === 'folders' && <p className="mt-2 text-xs text-label-2">Nur Verben und Adjektive. „Noch unsicher“ sammelt Formen, die du im Beugungs-Test falsch hattest – raus nach 3 Tagen richtig.</p>}
+        </Group>
+
         <Group title="Welche Formen?">
           <div className="grid gap-2 sm:grid-cols-2">
             {CONJUGATION_KEYS.map((k) => (
@@ -216,11 +248,13 @@ export function ConjugationTrainer({ onDashboard }: { onDashboard: () => void })
 
         {pool.length === 0 ? (
           <div className="card p-5 text-center text-sm text-label-2">
-            Keine passenden Verben/Adjektive mit den gewählten Beugungen. Ergänze sie im Wörterbuch.
+            {conjWords.length === 0
+              ? 'Noch keine Verben oder Adjektive mit Beugungen. Ergänze sie im Wörterbuch.'
+              : 'Wähle oben Ordner, Tags oder Wörter mit den gewählten Beugungsformen.'}
           </div>
         ) : (
           <StartButton onClick={start}>
-            {mode === 'test' ? 'Test starten' : 'Lernen starten'} ({mode === 'test' ? Math.min(pool.length, count || pool.length) : pool.length} Aufgaben)
+            {mode === 'test' ? 'Test starten' : 'Lernen starten'} ({taskCount} {taskCount === 1 ? 'Aufgabe' : 'Aufgaben'})
           </StartButton>
         )}
       </div>

@@ -1,4 +1,4 @@
-﻿import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useToast } from './components/Toasts'
 import { forgetToken, getToken, hasValidToken, NeedAuthError, revokeToken, syncOnce, tokenExpiresAt, driveAudioRemote, type SyncResult } from './lib/driveSync'
 import { setAudioRemote } from './lib/audio/voice'
@@ -49,7 +49,7 @@ function loadCfg(): { enabled: boolean; lastSync: number | null } {
 }
 
 export function SyncProvider({ children }: { children: ReactNode }) {
-  const { words, deleted, activity, settings, folders, deletedFolders, particles, reviewLog, applySyncPayload } = useApp()
+  const { words, deleted, activity, settings, folders, deletedFolders, particles, reviewLog, conjLog, applySyncPayload } = useApp()
   const toast = useToast()
   const cfg0 = useMemo(loadCfg, [])
   const [enabled, setEnabled] = useState(cfg0.enabled)
@@ -61,8 +61,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const clientId = settings.googleClientId.trim() || ENV_CLIENT_ID
 
   // Aktueller Stand für Abgleiche, ohne ständig neue Funktionen zu erzeugen
-  const live = useRef({ words, deleted, activity, settings, folders, deletedFolders, particles, reviewLog })
-  live.current = { words, deleted, activity, settings, folders, deletedFolders, particles, reviewLog }
+  const live = useRef({ words, deleted, activity, settings, folders, deletedFolders, particles, reviewLog, conjLog })
+  live.current = { words, deleted, activity, settings, folders, deletedFolders, particles, reviewLog, conjLog }
   const busy = useRef(false)
   const lastFp = useRef('')
   const lastRun = useRef(0)
@@ -91,6 +91,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       deletedFolders: live.current.deletedFolders,
       particles: live.current.particles,
       reviewLog: live.current.reviewLog,
+      conjLog: live.current.conjLog,
     }
   }, [])
 
@@ -220,7 +221,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       if (fingerprint(getLocal()) !== lastFp.current) void run(false)
     }, 4000)
     return () => clearTimeout(id)
-  }, [words, deleted, activity, settings, folders, deletedFolders, particles, reviewLog, enabled, clientId, getLocal, run])
+  }, [words, deleted, activity, settings, folders, deletedFolders, particles, reviewLog, conjLog, enabled, clientId, getLocal, run])
 
   // Anmeldung erneuern. Google erlaubt das nur direkt nach einem Klick (sonst blockiert der Browser das kurze
   // Anmeldefenster). Deshalb: Läuft die Anmeldung bald ab oder fehlt sie nach einem Neustart, wird sie beim

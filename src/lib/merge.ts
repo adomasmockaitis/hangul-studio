@@ -2,6 +2,7 @@ import type { Activity, Folder, Settings, WordItem } from '../types'
 import { newerCard } from './fsrs'
 import { emptyParticleState, mergeParticleStates, sanitizeParticleState, type ParticleState } from './particles/engine'
 import type { ReviewLogEntry } from './fsrs'
+import { mergeConjLogs, sanitizeConjLog, type ConjLogEntry } from './conjWeak'
 
 /** Einstellungen, die nur auf dem jeweiligen Gerät bleiben und nie synchronisiert werden */
 export const LOCAL_ONLY_SETTINGS = ['googleClientId', 'syncApiKey', 'systemVoiceKo', 'systemVoiceDe'] as const
@@ -26,6 +27,8 @@ export interface SyncPayload {
   particles?: ParticleState
   /** Protokoll der Quiz-Antworten (für Gelernt, Erfolgsquote, Stufe, persönliche Abstände) */
   reviewLog?: ReviewLogEntry[]
+  /** Protokoll der Beugungs-Antworten (für „Noch unsicher“ im Beugungs-Trainer) */
+  conjLog?: ConjLogEntry[]
 }
 
 /** So viele Quiz-Antworten werden höchstens aufbewahrt (die ältesten fallen weg) */
@@ -144,6 +147,7 @@ export function mergePayloads(local: SyncPayload, remote: SyncPayload, now = Dat
     folders,
     deletedFolders,
     reviewLog: local.reviewLog || remote.reviewLog ? mergeReviewLogs(local.reviewLog ?? [], remote.reviewLog ?? []) : undefined,
+    conjLog: local.conjLog || remote.conjLog ? mergeConjLogs(local.conjLog ?? [], remote.conjLog ?? []) : undefined,
     particles: local.particles || remote.particles ? mergeParticleStates(local.particles ?? emptyParticleState(), remote.particles ?? emptyParticleState()) : undefined,
     words: [...map.values()].sort((x, y) => x.createdAt - y.createdAt || x.korean.localeCompare(y.korean)),
     deleted,
@@ -166,6 +170,7 @@ export function fingerprint(p: SyncPayload): string {
     fd: sortKeys(p.deletedFolders ?? {}),
     pa: p.particles ? particleFingerprint(p.particles) : null,
     rl: p.reviewLog ? [p.reviewLog.length, p.reviewLog[p.reviewLog.length - 1]?.t ?? 0, p.reviewLog.reduce((n, e) => n + e.g, 0)] : null,
+    cl: p.conjLog ? [p.conjLog.length, p.conjLog[p.conjLog.length - 1]?.t ?? 0, p.conjLog.filter((e) => e.ok).length] : null,
   })
 }
 
@@ -208,5 +213,6 @@ export function parsePayload(raw: unknown): SyncPayload | null {
     reviewLog: Array.isArray(r.reviewLog)
       ? (r.reviewLog as ReviewLogEntry[]).filter((e) => e && typeof e.w === 'string' && (e.d === 'deko' || e.d === 'kode') && typeof e.t === 'number' && typeof e.g === 'number')
       : undefined,
+    conjLog: r.conjLog ? sanitizeConjLog(r.conjLog) : undefined,
   }
 }

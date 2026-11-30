@@ -1,4 +1,4 @@
-﻿import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createDemoWords, newStats } from './data/demo'
 import { DEFAULT_MODEL, OBSOLETE_MODELS } from './lib/gemini'
 import { observe, stamp } from './lib/clock'
@@ -11,7 +11,8 @@ import { canAddSubfolder, descendantIds, planChapterConversion } from './lib/fol
 import { getItem, setItem } from './lib/storage'
 import { mergeParticleStates, sanitizeParticleState, type ParticleState } from './lib/particles/engine'
 import { cardOf, personalRetention, retrievability, schedule, type Dir, type Grade4, type ReviewLogEntry, type SrsCard } from './lib/fsrs'
-import { MAX_EXAMPLES, type Activity, type BackupFile, type CheckMethod, type CheckStep, type Folder, type Settings, type WordItem, type WordType } from './types'
+import { CONJ_LOG_MAX, sanitizeConjLog, type ConjLogEntry } from './lib/conjWeak'
+import { MAX_EXAMPLES, type Activity, type BackupFile, type CheckMethod, type ConjugationKey, type CheckStep, type Folder, type Settings, type WordItem, type WordType } from './types'
 
 const K_DELETED = 'hangul-studio:deleted'
 const K_WORDS = 'hangul-studio:words'
@@ -23,6 +24,8 @@ const K_PARTICLES = 'hangul-studio:particles'
 /** Protokoll der Antworten (nur auf diesem Gerät) für Lernstand und persönliche Anpassung */
 const K_REVIEW_LOG = 'hangul-studio:review-log'
 const MAX_LOG = REVIEW_LOG_MAX
+/** Beugungs-Protokoll (für „Noch unsicher“ im Beugungs-Trainer) */
+const K_CONJ_LOG = 'hangul-studio:conj-log'
 
 const ALL_METHODS: CheckMethod[] = ['gemini', 'inputtools', 'manual']
 const DEFAULT_ORDER: CheckStep[] = ALL_METHODS.map((method) => ({ method, enabled: true }))
@@ -161,6 +164,11 @@ interface Ctx {
   /** Nachträgliche Korrektur (Widerspruch): richtig zählt dann abgeschwächt als „Schwer“ */
   reviseReview: (id: string, nowCorrect: boolean) => void
   reviewLog: ReviewLogEntry[]
+  /** Beugungs-Antworten (nur Test, erste Runde) */
+  conjLog: ConjLogEntry[]
+  recordConj: (w: string, f: ConjugationKey, ok: boolean) => void
+  /** Nachträgliche Korrektur der letzten Antwort zu dieser Form */
+  reviseConj: (w: string, f: ConjugationKey, ok: boolean) => void
   /** Ziel-Behaltensquote (0,9 oder an die Person angepasst) */
   retention: { retention: number; personal: boolean; n: number }
   resetStats: () => void
@@ -201,6 +209,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [folders, setFolders] = useState<Folder[]>(() => load<Folder[]>(K_FOLDERS, []))
   const [reviewLog, setReviewLog] = useState<ReviewLogEntry[]>(() => load<ReviewLogEntry[]>(K_REVIEW_LOG, []))
   const retention = useMemo(() => personalRetention(reviewLog), [reviewLog])
+  const [conjLog, setConjLog] = useState<ConjLogEntry[]>(() => sanitizeConjLog(load<unknown>(K_CONJ_LOG, [])))
+  useEffect(() => save(K_CONJ_LOG, conjLog), [conjLog])
+  const recordConj = useCallback((w: string, f: ConjugationKey, ok: boolean) => setConjLog((l) => [...l, { w, f, t: Date.now(), ok }].slice(-CONJ_LOG_MAX)), [])
+  const reviseConj = useCallback((w: string, f: ConjugationKey, ok: boolean) => setConjLog((l) => {
+    for (let i = l.length - 1; i >= 0; i--) if (l[i].w === w && l[i].f === f) return [...l.slice(0, i), { ...l[i], ok }, ...l.slice(i + 1)]
+    return l
+  }), [])
   const wordsRef = useRef<WordItem[]>([])
   const retentionRef = useRef(retention.retention)
   retentionRef.current = retention.retention
@@ -460,6 +475,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setWords((ws) => ws.map((w) => ({ ...w, stats: { ...newStats(), lastReviewed: null }, srs: undefined, updatedAt: now })))
     setActivity({})
     setReviewLog([])
+    setConjLog([])
   }, [])
 
   const restoreDemo = useCallback(() => {
@@ -509,6 +525,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setDeletedFolders(p.deletedFolders ?? {})
     if (p.particles) setParticles(p.particles)
     if (p.reviewLog) setReviewLog(p.reviewLog)
+    if (p.conjLog) setConjLog(p.conjLog)
     setActivity(p.activity)
     setSettings((s) => {
       const incoming: Partial<Settings> = { ...p.settings }
@@ -635,10 +652,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     () => ({
       words, settings, activity, deleted, applySyncPayload, updateSettings, addWord, addWords, updateWord, deleteWord,
       recordReview, reviseReview, resetStats, restoreDemo, clearAll, exportBackup, importBackup,
-      folders, deletedFolders, addFolder, renameFolder, setFolderPaused, deleteFolder, moveWords, addTagToWords, convertChapterTags, reviewLog, retention,
+      folders, deletedFolders, addFolder, renameFolder, setFolderPaused, deleteFolder, moveWords, addTagToWords, convertChapterTags, reviewLog, retention, conjLog, recordConj, reviseConj,
       particles, updateParticles,
     }),
-    [particles, updateParticles, reviewLog, retention, folders, deletedFolders, addFolder, renameFolder, setFolderPaused, deleteFolder, moveWords, addTagToWords, convertChapterTags, words, settings, activity, deleted, applySyncPayload, updateSettings, addWord, addWords, updateWord, deleteWord, recordReview, reviseReview, resetStats, restoreDemo, clearAll, exportBackup, importBackup],
+    [particles, updateParticles, reviewLog, retention, conjLog, recordConj, reviseConj, folders, deletedFolders, addFolder, renameFolder, setFolderPaused, deleteFolder, moveWords, addTagToWords, convertChapterTags, words, settings, activity, deleted, applySyncPayload, updateSettings, addWord, addWords, updateWord, deleteWord, recordReview, reviseReview, resetStats, restoreDemo, clearAll, exportBackup, importBackup],
   )
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>

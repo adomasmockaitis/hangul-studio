@@ -44,7 +44,7 @@ function CheckRow({ on, onClick, children, depth = 0 }: { on: boolean; onClick: 
  * Smart (fällige und schwache Wörter), Ordner, Tags oder einzelne Wörter.
  */
 export function SelectionPicker({
-  value, onChange, words, folders, smartNote,
+  value, onChange, words, folders, smartNote, modes = ['smart', 'folders', 'tags', 'words'], weakCount: weakOverride, hideEmpty = false,
 }: {
   value: Selection
   onChange: (s: Selection) => void
@@ -52,10 +52,17 @@ export function SelectionPicker({
   folders: Folder[]
   /** Text unter „Smart“ (z. B. wie viele fällig sind) */
   smartNote?: string
+  /** Angebotene Reiter (Standard: alle) */
+  modes?: Mode[]
+  /** Eigene Zahl für „Noch unsicher“ (z. B. Beugung); sonst aus dem Quiz-Protokoll */
+  weakCount?: number
+  /** Ordner ohne passende Wörter ausblenden */
+  hideEmpty?: boolean
 }) {
   const [q, setQ] = useState('')
   const { reviewLog } = useApp()
-  const weakCount = useMemo(() => weakWordIds(reviewLog, words).size, [reviewLog, words])
+  const quizWeak = useMemo(() => (weakOverride === undefined ? weakWordIds(reviewLog, words).size : 0), [reviewLog, words, weakOverride])
+  const weakCount = weakOverride ?? quizWeak
   const counts = useMemo(() => countWords(folders, words), [folders, words])
   const folderIds = useMemo(() => new Set(folders.map((f) => f.id)), [folders])
   const noFolder = useMemo(() => words.filter((w) => !effectiveFolder(w, folderIds)).length, [words, folderIds])
@@ -81,12 +88,14 @@ export function SelectionPicker({
         label="Auswahl"
         value={value.mode}
         onChange={setMode}
-        options={[
-          { value: 'smart', label: 'Smart' },
-          { value: 'folders', label: 'Ordner' },
-          { value: 'tags', label: 'Tags' },
-          { value: 'words', label: 'Einzeln' },
-        ]}
+        options={(
+          [
+            { value: 'smart', label: 'Smart' },
+            { value: 'folders', label: 'Ordner' },
+            { value: 'tags', label: 'Tags' },
+            { value: 'words', label: 'Einzeln' },
+          ] as const
+        ).filter((o) => modes.includes(o.value))}
       />
 
       {value.mode === 'smart' && (
@@ -104,18 +113,18 @@ export function SelectionPicker({
               <span className="text-sm text-label-2">{weakCount}</span>
             </CheckRow>
           )}
-          {tree(folders).map(({ f, depth }) => (
+          {tree(folders).filter(({ f }) => !hideEmpty || (counts.get(f.id) ?? 0) > 0).map(({ f, depth }) => (
             <CheckRow key={f.id} depth={depth} on={value.ids.includes(f.id)} onClick={() => onChange({ mode: 'folders', ids: toggleIn(value.ids, f.id) })}>
               <FolderIcon size={16} className="shrink-0 text-blue" />
               <span className="min-w-0 flex-1 truncate">{f.name}</span>
               <span className="text-sm text-label-2">{counts.get(f.id) ?? 0}</span>
             </CheckRow>
           ))}
-          <CheckRow on={value.ids.includes(NO_FOLDER)} onClick={() => onChange({ mode: 'folders', ids: toggleIn(value.ids, NO_FOLDER) })}>
+          {(!hideEmpty || noFolder > 0) && <CheckRow on={value.ids.includes(NO_FOLDER)} onClick={() => onChange({ mode: 'folders', ids: toggleIn(value.ids, NO_FOLDER) })}>
             <CircleDashed size={16} className="shrink-0 text-label-3" />
             <span className="flex-1">Ohne Ordner</span>
             <span className="text-sm text-label-2">{noFolder}</span>
-          </CheckRow>
+          </CheckRow>}
         </div>
       )}
 

@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, Check, Flame, GraduationCap, HelpCircle, Home, Repeat, SkipForward, Volume2, X } from 'lucide-react'
 import { navigate } from '../lib/route'
 import { setPendingLearn } from '../lib/selection'
@@ -37,6 +37,10 @@ export interface Q {
   dir?: Dir
   /** Unter dieser Antwortzeit (ms) gilt die Antwort als schnell */
   fastMs?: number
+  /** Eigenes Protokoll (z. B. Beugung): erste Antwort, richtig ohne Hilfe = true */
+  record?: (ok: boolean) => void
+  /** Korrektur nach Widerspruch */
+  revise?: (ok: boolean) => void
   render: (a: { onResult: (r: QResult) => void; onRevise: (correct: boolean) => void; onNext: () => void; nextLabel: string }) => ReactNode
 }
 
@@ -179,6 +183,7 @@ export function Runner({ questions, onDashboard, onBack, backLabel, test }: Prop
   }
   const giveUp = () => {
     recordReview(q.wordId, false, q.dir && round === 0 ? { dir: q.dir, grade: 1 } : undefined)
+    if (round === 0) q.record?.(false)
     setDone((d) => [...d, { correct: false, q }])
     setAnswered(true)
     setGaveUp(true)
@@ -211,11 +216,13 @@ export function Runner({ questions, onDashboard, onBack, backLabel, test }: Prop
             const grade = gradeFrom({ correct: r.correct, ms: Date.now() - shownAt.current, fastMs: q.fastMs, help: r.help, uncertain: r.uncertain, easyFormat: r.easyFormat })
             // Sofort-Wiederholung falscher Wörter zählt nicht für die Planung (sonst gälten sie zu früh als gelernt)
             recordReview(q.wordId, r.correct, q.dir && round === 0 ? { dir: q.dir, grade } : undefined)
+            if (round === 0) q.record?.(r.correct && !r.help)
             setDone((d) => [...d, { ...r, q }])
             setAnswered(true)
           },
           onRevise: (correct) => {
             reviseReview(q.wordId, correct)
+            if (round === 0) q.revise?.(correct)
             setDone((d) => d.map((x) => (x.q === q ? { ...x, correct } : x)))
           },
           onNext: () => setI((n) => n + 1),

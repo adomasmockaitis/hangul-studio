@@ -24,6 +24,16 @@ export interface Release {
 }
 export const RELEASES: Release[] = [
   {
+    id: '2026-12-conj-selection',
+    size: 'major',
+    title: 'Neu in Hangul Studio',
+    subtitle: 'Beugung gezielt üben',
+    features: [
+      { icon: 'folder', color: '#007aff', title: 'Welche Wörter?', text: 'Im Beugungs-Trainer wählst du jetzt wie im Quiz Ordner, Tags oder einzelne Wörter. Angezeigt werden nur Verben und Adjektive.' },
+      { icon: 'layers', color: '#ff9500', title: 'Eigenes „Noch unsicher“', text: 'Formen, die du im Beugungs-Test falsch hast, landen in einem eigenen Ordner, den es nur in der Beugung gibt. Nach 3 Tagen richtig verschwinden sie wieder.' },
+    ],
+  },
+  {
     id: '2026-11-new-domain',
     size: 'minor',
     title: 'Neu in Hangul Studio',
