@@ -5,16 +5,16 @@
 import { callGeminiWithFallback, DEFAULT_MODEL } from '../gemini'
 import { chapterOf, LEVEL_NAMES, type Level } from './content'
 import { validateSentence } from './engine'
-import { PARTICLE_IDS, restrictGaps, type ParticleId } from './forms'
+import { PARTICLE_IDS, parseSentence, restrictGaps, type ParticleId } from './forms'
 import type { PoolSentence } from './pool'
 import type { WordItem } from '../../types'
 
 const LEVEL_DESC: Record<Level, string> = {
-  1: '3–4 Wörter, eine Lücke, Präsens höflich (-아요/어요), Grundwortschatz',
-  2: 'kurze Sätze, eine Lücke, Präsens höflich',
-  3: 'etwas längere Sätze, auch Vergangenheit, typische Verwechslungen (z. B. 에/에서)',
+  1: 'kurze Alltagssätze oder Mini-Frage-Antwort-Paare (1–2 Lücken), Präsens höflich (-아요/어요), A1-Grundwortschatz',
+  2: 'kurze Sätze, Frage-Antwort-Paare oder Zwei-Satz-Kontexte (1–2 Lücken), Präsens höflich, A1/A2-Alltagswortschatz',
+  3: 'etwas längere Alltagssätze, auch Vergangenheit (-았/었어요), typische Verwechslungen (z. B. 에/에서, 에/에게)',
   4: 'zwei Lücken mit verschiedenen Partikeln, auch Nebensätze (-아서, -고, -지만)',
-  5: 'mehrere Lücken, Höflichkeitsformen, feine Bedeutungsunterschiede',
+  5: 'mehrere Lücken, Höflichkeitsformen (께/드리다), feine Bedeutungsunterschiede',
 }
 
 /** Das ganze Wörterbuch für die KI, in zufälliger Reihenfolge (sonst greift sie immer zu denselben ersten Wörtern) */
@@ -57,18 +57,20 @@ export function buildGeneratePrompt(opts: {
     ...lines,
     `STRENG: Lücken in geschweiften Klammern setzt du AUSSCHLIESSLICH für diese Partikeln (${allowedForms}). Jede andere Partikel schreibst du ganz normal ohne Klammern – und vermeide andere Partikeln möglichst ganz.`,
     `Schwierigkeit: Stufe ${opts.level} (${LEVEL_NAMES[opts.level - 1]}): ${LEVEL_DESC[opts.level]}.`,
+    `Wortschatz-Stil: Verwende alltagsnahes A1/A2-Vokabular (Essen, Familie, Uni, Alltag, Wetter, Hobbys) – keine seltenen Fachwörter oder steife Schriftsprache.`,
     `Wörter der lernenden Person: ${vocab || '(noch keine)'}.`,
     wordRule,
-    `Abwechslung: Jeder Satz hat ein anderes Thema und eine andere Situation (Alltag, Schule, Arbeit, Familie, Essen, Reisen, Hobbys …) und andere Wörter. Verwende kein Wort in mehr als zwei Sätzen und wechsle die Satzbauweise.`,
+    `Abwechslung & Satzbau: Jeder Satz hat ein anderes Alltagsthema. Nutze schon ab Stufe 1–2 auch kurze Frage-Antwort-Paare (z. B. 누가 와요? 친구{가} 와요. / 어디{에서} 일해요? 서울{에서} 일해요.) sowie Sätze mit 2 Lücken. Verwende kein Wort in mehr als zwei Sätzen.`,
+    `Kontext-Pflicht: Für 도 („auch“), 만 („nur“) und kontrastives 은/는 MUSST du zwingend eindeutige Zwei-Satz-Kontexte schreiben (z. B. 케이크는 맛있어요. 피자{도} 맛있어요. / 저는 커피{만} 마셔요. 다른 것은 안 마셔요. / 빵{은} 싸요. 그렇지만 케이크{는} 비싸요.).`,
     opts.avoid?.length ? `Diese Sätze gab es schon – nicht wiederholen und nicht nur leicht abwandeln: ${opts.avoid.join(' / ')}` : '',
     nw.perRound > 0
       ? `JEDES Wort, das nicht in der Liste steht, MUSS in "vocab" stehen – in der Grundform (Verben auf -다, Nomen ohne Partikel) mit deutscher Bedeutung. Fehlt ein Wort dort, wird der Satz verworfen.`
       : '',
-    `Markiere jede abgefragte Partikel mit geschweiften Klammern direkt am Wort, z. B. 친구{가} 와요. Bei mehreren richtigen Lösungen: 오늘{은|도} (nur wenn die deutsche Übersetzung beide erlaubt – besser vermeiden).`,
-    `Sonderformen schreibst du so: {저+가=제가}, {나+의=내}.`,
-    `Wichtig: Die Form muss zum letzten Laut passen (이/을/은/과 nach Konsonant, 가/를/는/와 nach Vokal). Kein 에 nach 어제, 오늘, 내일, 모레, 지금.`,
-    `Die deutsche Übersetzung muss die Bedeutung eindeutig machen (도 = „auch“, 만 = „nur“), damit nur eine Partikel passt.`,
-    `Antworte nur als JSON-Array: [{"ko":"…","de":"…","particle":"<${PARTICLE_IDS.join('|')}>","lesson":"<Lektions-ID>","tip":"<kurzer Tipp auf Deutsch, ohne die Lösung zu verraten>","vocab":[{"ko":"<Grundform>","de":"…"}]}]`,
+    `Markiere jede abgefragte Partikel mit geschweiften Klammern direkt am Wort, z. B. 친구{가} 와요.`,
+    `Akzeptierte Alternativen: Bei 과/와 gibst du immer 하고 als akzeptierte Alternative an (z. B. 과자{와|하고} oder "accepted":["하고"]). Bei 에게 und 한테 gibst du jeweils gegenseitig die andere Form als accepted an (친구{에게|한테} bzw. 고양이{한테|에게}), aber NICHT bei 께 (Respektform). Optional kannst du in "altNote" einen kurzen Hinweis ergänzen.`,
+    `Kontraktionen & Zeitwörter: Bilde Verschmelzungen immer korrekt als {저+가=제가}, {나+가=내가}, {너+가=네가}, {저+의=제}, {나+의=내}, {너+의=네} (nie 저가/나가/너가). Hänge NIEMALS 에 an 어제, 오늘, 내일, 모레 oder 지금 an.`,
+    `Wichtig: Die Form muss zum letzten Laut passen (이/을/은/과 nach Konsonant, 가/를/는/와 nach Vokal). Die deutsche Übersetzung muss die Bedeutung eindeutig machen.`,
+    `Antworte nur als JSON-Array: [{"ko":"…","de":"…","particle":"<${PARTICLE_IDS.join('|')}>","lesson":"<Lektions-ID>","accepted":["…"],"altNote":"<optionaler Hinweis>","tip":"<kurzer Tipp auf Deutsch, ohne die Lösung zu verraten>","vocab":[{"ko":"<Grundform>","de":"…"}]}]`,
   ].filter(Boolean).join('\n')
 }
 
@@ -100,15 +102,22 @@ export function parseGenerated(text: string, particles: ParticleId[], level: Lev
     const particle = String(o.particle ?? '') as ParticleId
     const lessons = PARTICLE_IDS.includes(particle) ? chapterOf(particle).lessons.map((l) => l.id) : []
     const lesson = lessons.includes(String(o.lesson)) ? String(o.lesson) : lessons[0]
+    const ko = restrictGaps(String(o.ko ?? '').trim(), particles)
+    const rawAccepted = Array.isArray(o.accepted)
+      ? o.accepted.filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim()).slice(0, 5)
+      : undefined
+    const rawAltNote = typeof o.altNote === 'string' && o.altNote.trim() ? o.altNote.trim().slice(0, 200) : undefined
     const s: PoolSentence = {
       id: `ai-${now.toString(36)}-${i}`,
       particle,
       lesson,
       level,
       // Fremde Lücken (nicht gewünschte Partikeln) werden zu normalem Text
-      ko: restrictGaps(String(o.ko ?? '').trim(), particles),
+      ko,
       de: String(o.de ?? '').trim(),
       source: 'ai',
+      ...(rawAccepted?.length ? { accepted: rawAccepted } : {}),
+      ...(rawAltNote ? { altNote: rawAltNote } : {}),
       tip: typeof o.tip === 'string' ? o.tip.trim().slice(0, 200) : undefined,
       vocab: Array.isArray(o.vocab)
         ? (o.vocab as Record<string, unknown>[])
@@ -119,6 +128,11 @@ export function parseGenerated(text: string, particles: ParticleId[], level: Lev
       createdAt: now,
     }
     if (!particles.includes(particle) || validateSentence(s)) return void rejected++
+    const parsed = parseSentence(s.ko, s)
+    const derivedAccepted = parsed.gaps[0]?.accepted
+    const derivedAltNote = parsed.gaps[0]?.altNote
+    if (!s.accepted && derivedAccepted?.length) s.accepted = derivedAccepted
+    if (!s.altNote && derivedAltNote) s.altNote = derivedAltNote
     out.push(s)
   })
   return { sentences: out, rejected }

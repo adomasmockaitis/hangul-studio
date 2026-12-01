@@ -15,11 +15,27 @@ export interface Lemma {
   kind: LemmaKind
 }
 
-/** Wortgruppen eines Satzes: Lücken entfernt (Sonderform → Grundwort), ohne Satzzeichen */
+const CONTRACTION_BASE: Record<string, string> = {
+  내가: '나',
+  제가: '저',
+  네가: '너',
+  내: '나',
+  제: '저',
+  네: '너',
+}
+
+/** Wortgruppen eines Satzes: Lücken entfernt (Sonderform/Kontraktion → Grundwort), ohne Satzzeichen */
 export function tokensOf(ko: string): string[] {
   const plain = ko
+    .replace(/\s*\[[^\]]+\]\s*$/, '')
     .replace(/\{([가-힣]+)\+[가-힣]+=[가-힣]+\}/g, '$1')
-    .replace(/\{[^}]*\}/g, '')
+    .replace(/\{([^}]+)\}/g, (all, inner: string, offset: number, str: string) => {
+      const head = inner.split('|')[0].trim()
+      const prev = offset > 0 ? str[offset - 1] : ''
+      if ((!prev || /\s/.test(prev)) && CONTRACTION_BASE[head]) return CONTRACTION_BASE[head]
+      void all
+      return ''
+    })
     .replace(/[.,!?…·"“”„'()~\-]/g, ' ')
   return plain.split(/\s+/).map((t) => t.trim()).filter((t) => /[가-힣]/.test(t))
 }

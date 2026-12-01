@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { CHAPTERS } from './content'
+import { DUELS, DUEL_SENTENCES } from './duels'
 import {
-  buildCheck, buildMiniTest, buildRound, buildWarmup, emptyParticleState, gapsToAsk, mergeParticleStates, recordResults,
+  buildCheck, buildDuelRound, buildMiniTest, buildRound, buildWarmup, emptyParticleState, gapsToAsk, mergeParticleStates, recordResults,
   sanitizeParticleState, validateSentence, type ParticleState,
 } from './engine'
-import { PARTICLE_IDS, checkGap, choiceOptions, endsInConsonant, fillSentence, formFor, parseSentence, specialForm } from './forms'
+import { NULL_PARTICLE, PARTICLE_IDS, checkGap, choiceOptions, endsInConsonant, fillSentence, formFor, isAcceptedAlt, parseSentence, specialForm } from './forms'
 import { POOL } from './pool'
 import { parseGenerated, parseGrades } from './ai'
 import { GLOSSARY } from './glossary'
@@ -356,5 +357,115 @@ describe('Strenger Modus (neue Wörter aus)', () => {
     }
     console.log('Aufgaben je Stufe (streng):', counts)
     expect(counts.some((n) => n > 0)).toBe(true)
+  })
+})
+
+describe('accepted, Null-Partikel (∅), Kontraktionen und Verwechslungs-Duelle', () => {
+  it('prüft accepted-Alternativen und liefert altNote, aber nicht bei 께', () => {
+    const gwaGap = parseSentence('마트에서 과자{와|하고} 초콜릿을 사요.').gaps[0]
+    expect(gwaGap.answer).toBe('와')
+    expect(gwaGap.accepted).toEqual(['하고'])
+    expect(gwaGap.altNote).toContain('하고')
+    expect(checkGap('와', gwaGap)).toBe(true)
+    expect(checkGap('하고', gwaGap)).toBe(true)
+    expect(isAcceptedAlt('와', gwaGap)).toBe(false)
+    expect(isAcceptedAlt('하고', gwaGap)).toBe(true)
+    expect(checkGap('과', gwaGap)).toBe(false)
+
+    const egeGap = parseSentence('고양이{한테|에게} 우유를 줘요.').gaps[0]
+    expect(egeGap.answer).toBe('한테')
+    expect(egeGap.accepted).toEqual(['에게'])
+    expect(egeGap.altNote).toContain('한테')
+    expect(checkGap('에게', egeGap)).toBe(true)
+    expect(isAcceptedAlt('에게', egeGap)).toBe(true)
+    expect(checkGap('께', egeGap)).toBe(false)
+
+    const kkeGap = parseSentence('우리 어머니{께} 왓츠앱을 써요.').gaps[0]
+    expect(kkeGap.accepted).toBeUndefined()
+    expect(checkGap('께', kkeGap)).toBe(true)
+    expect(checkGap('한테', kkeGap)).toBe(false)
+    expect(checkGap('에게', kkeGap)).toBe(false)
+  })
+
+  it('akzeptiert ∅ sowie -, 0, x und leere Eingabe nur bei Null-Partikel-Lücken', () => {
+    const zGap = parseSentence('저는 오늘{∅} 학교에 가요.').gaps[0]
+    expect(zGap.answer).toBe(NULL_PARTICLE)
+    expect(zGap.noun).toBe('오늘')
+    for (const v of ['∅', '-', '0', 'x', 'X', '', '   ']) {
+      expect(checkGap(v, zGap), `Eingabe "${v}"`).toBe(true)
+      expect(isAcceptedAlt(v, zGap)).toBe(false)
+    }
+    expect(checkGap('에', zGap)).toBe(false)
+    expect(fillSentence('저는 오늘{∅} 학교에 가요.')).toBe('저는 오늘 학교에 가요.')
+    expect(restrictGaps('저는 오늘{∅} 학교{에} 가요.', ['ga'])).toBe('저는 오늘 학교에 가요.')
+
+    const normalGap = parseSentence('저는 집{에} 있어요.').gaps[0]
+    for (const v of ['∅', '-', '0', 'x', '']) {
+      expect(checkGap(v, normalGap), `Eingabe "${v}" bei {에}`).toBe(false)
+    }
+  })
+
+  it('parsed Kontraktions-Lücken ohne Nomen davor und trennt den [Hinweis] vom Satztext', () => {
+    const p1 = parseSentence('{제가} 커피를 마셔요. [저 + 가]')
+    expect(p1.gaps[0].answer).toBe('제가')
+    expect(p1.gaps[0].base).toBe('저')
+    expect(p1.gaps[0].contractionHint).toBe('저 + 가')
+    expect(fillSentence('{제가} 커피를 마셔요. [저 + 가]')).toBe('제가 커피를 마셔요.')
+
+    const p2 = parseSentence('이 사람은 {제} 친구예요.', { contractionHint: '저 + 의, Kurzform' })
+    expect(p2.gaps[0].answer).toBe('제')
+    expect(p2.gaps[0].particle).toBe('ui')
+    expect(p2.gaps[0].contractionHint).toBe('저 + 의, Kurzform')
+    expect(tokensOf('이 사람은 {제} 친구예요.')).toEqual(['이', '사람은', '저', '친구예요'])
+  })
+
+  it('enthält 6 Duelle à 10 gültige Sätze, alle Wörter in GLOSSARY, alle Lücken und explizite Ablenker', () => {
+    expect(DUELS).toHaveLength(6)
+    expect(DUEL_SENTENCES).toHaveLength(60)
+    const gloss = GLOSSARY.map((g) => ({ ko: g.ko, kind: g.kind }))
+    for (const d of DUELS) {
+      expect(d.sentences, d.id).toHaveLength(10)
+      for (const s of d.sentences) {
+        expect(s.ko).not.toMatch(/\[.*\]/)
+        expect(validateSentence(s), s.ko).toBeNull()
+        expect(checkVocab(s.ko, [], gloss).unknown, s.ko).toEqual([])
+      }
+      const tasks = buildDuelRound(d, { level: 1, inputMode: 'choice', rnd: seeded(11) })
+      expect(tasks).toHaveLength(10)
+      for (const t of tasks) {
+        const parsed = parseSentence(t.sentence.ko, t.sentence)
+        expect(t.kind).toBe('choice')
+        expect(t.ask).toEqual(parsed.gaps.map((_, i) => i))
+        parsed.gaps.forEach((g, idx) => {
+          expect(t.options[idx].sort()).toEqual([g.answer, ...(g.distractors ?? [])].sort())
+        })
+      }
+    }
+  })
+
+  it('füllt mit fillUp: true kurze Runden auf 10 Aufgaben auf und unterstützt Eingabearten', () => {
+    const tinyVocab = makeRoundVocab([{ korean: '친구', wordType: 'noun' }, { korean: '오다', wordType: 'verb' }], GLOSSARY, { perRound: 0, perSentence: 1 })
+    const strictOnly = buildRound(emptyParticleState(), ['ga'], { n: 10, level: 1, vocab: tinyVocab, rnd: seeded(5) })
+    expect(strictOnly.length).toBeLessThan(10)
+
+    const filled = buildRound(emptyParticleState(), ['ga'], {
+      n: 10, level: 3, vocab: tinyVocab, fillUp: true, inputMode: 'choice', translate: false, rnd: seeded(5),
+    })
+    expect(filled).toHaveLength(10)
+    expect(filled.some((t) => t.filledUp)).toBe(true)
+    expect(filled.every((t) => t.kind === 'choice')).toBe(true)
+
+    const kbRound = buildRound(emptyParticleState(), ['do'], { n: 10, level: 2, inputMode: 'keyboard', translate: false, rnd: seeded(9) })
+    expect(kbRound.every((t) => t.kind === 'keyboard')).toBe(true)
+  })
+
+  it('liest optionale accepted- und altNote-Felder aus KI-JSON', () => {
+    const json = JSON.stringify([
+      { ko: '빵{과} 우유를 사요.', de: 'Ich kaufe Brot und Milch.', particle: 'gwa', lesson: 'und', accepted: ['하고'], altNote: '하고 geht auch.' },
+    ])
+    const r = parseGenerated(json, ['gwa'], 1, 200)
+    expect(r.sentences).toHaveLength(1)
+    expect(r.sentences[0].accepted).toEqual(['하고'])
+    expect(r.sentences[0].altNote).toBe('하고 geht auch.')
   })
 })

@@ -7,7 +7,7 @@
  *                    aber als Zeile unter „Außerdem“, sobald ein großes Update angezeigt wird.
  * Das Fenster erscheint höchstens einmal pro Besuch: ein Fenster, bis zu 3 große Updates untereinander.
  */
-export type ReleaseIcon = 'cloud' | 'shield' | 'bell' | 'clock' | 'pin' | 'check' | 'pointer' | 'sparkles' | 'layers' | 'back' | 'folder' | 'gauge' | 'ear' | 'puzzle' | 'volume'
+export type ReleaseIcon = 'cloud' | 'shield' | 'bell' | 'clock' | 'pin' | 'check' | 'pointer' | 'sparkles' | 'layers' | 'back' | 'folder' | 'gauge' | 'ear' | 'puzzle' | 'volume' | 'swords' | 'keyboard'
 
 export interface Release {
   /** Eindeutige Kennung */
@@ -23,6 +23,32 @@ export interface Release {
   cta?: 'sync'
 }
 export const RELEASES: Release[] = [
+  {
+    id: '2026-12-particles-phase1',
+    size: 'major',
+    title: 'Neu in Hangul Studio',
+    subtitle: 'Partikel-Trainer mit Klausur-Duellen',
+    features: [
+      {
+        icon: 'swords',
+        color: '#5e5ce6',
+        title: '6 Verwechslungs-Duelle',
+        text: '60 gezielte Übungssätze zu den wichtigsten Partikel-Gegensätzen (에/에서, 에/에게/한테/께, 은/는 vs. 이/가, 을/를 vs. 이/가, 도/만/은/는 und Fallen-Check) – sofort spielbar und unabhängig vom eigenen Wörterbuch.',
+      },
+      {
+        icon: 'keyboard',
+        color: '#007aff',
+        title: 'Eingabeart & A1-Auffüllung',
+        text: 'Wähle flexibel zwischen Antippen, Tastatur, Handschrift oder Mix und schalte Ganzsatz-Übersetzungen auf Wunsch ein oder aus. Zu kurze Runden werden automatisch mit A1-Basis aufgefüllt.',
+      },
+      {
+        icon: 'check',
+        color: '#34c759',
+        title: 'Alternativen, ∅ & Kontraktionen',
+        text: 'Gleichwertige Antworten wie 하고 neben 과/와 oder 한테 neben 에게 zählen mit passendem Hinweis als richtig – ebenso Null-Partikeln (∅) bei 오늘/내일/모레 und Verschmelzungen wie 제가, 내가, 제 und 네.',
+      },
+    ],
+  },
   {
     id: '2026-12-particles-strict-vocab',
     size: 'minor',

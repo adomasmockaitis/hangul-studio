@@ -15,7 +15,19 @@ export interface PoolSentence {
   ko: string
   de: string
   contrast?: boolean
-  source: 'pool' | 'ai'
+  source: 'pool' | 'ai' | 'duel'
+  /** Akzeptierte Alternativen (zusätzlich zur Hauptlösung in {…}) */
+  accepted?: string[]
+  /** Hinweis im Feedback, wenn eine akzeptierte Alternative genutzt wurde */
+  altNote?: string
+  /** Explizite Ablenker pro Lücke (z. B. Verwechslungs-Duelle) */
+  distractors?: string[][]
+  /** Sichtbarer Kontraktions-Hinweis neben/über der Lücke, z. B. „저 + 가“ */
+  contractionHint?: string
+  /** Ausführliche Erklärung im Feedback (z. B. Verwechslungs-Duelle) */
+  explanation?: string
+  /** Zugehörige Duell-ID */
+  duelId?: string
   /** KI-Sätze: Wörter, die (noch) nicht im eigenen Wortschatz sind, mit Übersetzung */
   vocab?: { ko: string; de: string }[]
   /** KI-Sätze: Tipp zur Aufgabe */

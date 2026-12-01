@@ -3,8 +3,9 @@
  * Reine Funktionen (getestet in particles.test.ts).
  */
 import { CHAPTERS, type Level } from './content'
+import { DUEL_SENTENCES, type ParticleDuel } from './duels'
 import {
-  NO_E_TIME_WORDS, PARTICLE_IDS, choiceOptions, familyOf, formFor, isAlternating, parseSentence, restrictGaps, shuffle, wrongForm,
+  NO_E_TIME_WORDS, NULL_PARTICLE, PARTICLE_IDS, choiceOptions, familyOf, fillSentence, formFor, isAlternating, parseSentence, restrictGaps, shuffle, wrongForm,
   type Gap, type ParticleId,
 } from './forms'
 import { POOL, type PoolSentence } from './pool'
@@ -142,7 +143,8 @@ export const effectiveLevel = (s: ParticleState): Level => (s.level === 'auto' ?
 
 // ---------- Aufgaben ----------
 
-export type TaskKind = 'choice' | 'form' | 'write' | 'translate'
+export type InputMode = 'choice' | 'keyboard' | 'write' | 'mix'
+export type TaskKind = 'choice' | 'form' | 'keyboard' | 'write' | 'translate'
 
 export interface Task {
   key: string
@@ -155,32 +157,35 @@ export interface Task {
   /** Form-Tipp direkt zeigen (Einsteiger, Aufwärmen) */
   showTip: boolean
   level: Level
-  /** Wörter, die nicht im eigenen Wörterbuch stehen (vorher vorgestellt, im Satz unterstrichen) */
+  /** Wörter, die nicht im eigenen Wörterbuch stehen (vorher vorgestellt bzw. antippbar) */
   newWords?: NewWord[]
+  /** Aus A1-Basis / Duellen aufgefüllter Satz (wenn Wörterbuch-Filter zu wenige Sätze übrig lässt) */
+  filledUp?: boolean
 }
 
-/** Welche Lücken werden gefragt? Bis Stufe 3 nur die der geübten Partikel, ab Stufe 4 alle */
-export function gapsToAsk(s: PoolSentence, level: Level, focus?: ParticleId[]): number[] {
-  const { gaps } = parseSentence(s.ko)
-  if (level >= 4) return gaps.map((_, i) => i)
+/** Welche Lücken werden gefragt? In Duellen immer alle; sonst bis Stufe 3 die der geübten Partikel, ab Stufe 4 alle */
+export function gapsToAsk(s: PoolSentence, level: Level, focus?: ParticleId[], allGaps = false): number[] {
+  const { gaps } = parseSentence(s.ko, s)
+  if (allGaps || s.source === 'duel' || level >= 4) return gaps.map((_, i) => i)
   const want = focus?.length ? focus : [s.particle]
   const own = gaps.map((g, i) => (want.includes(g.particle) ? i : -1)).filter((i) => i >= 0)
   const pick = own.length ? own : gaps.map((_, i) => i)
-  return level <= 2 ? pick.slice(0, 1) : pick.slice(0, 2)
+  return level <= 2 && s.source !== 'ai' ? pick.slice(0, 1) : pick.slice(0, 2)
 }
 
 function optionsFor(gap: Gap, kind: TaskKind, n: number, contrast: boolean, rnd: () => number, allowed?: ParticleId[]): string[] {
+  if (gap.distractors?.length) return choiceOptions(gap, n, { contrast, rnd })
   if (kind === 'form') {
-    if (gap.base) return choiceOptions(gap, 3, { rnd, allowed })
+    if (gap.base || gap.answer === NULL_PARTICLE) return choiceOptions(gap, 3, { rnd, allowed })
     const wf = wrongForm(gap.particle, gap.noun)
     return shuffle(wf ? [gap.answer, wf] : [gap.answer], rnd)
   }
   return choiceOptions(gap, n, { contrast, rnd, allowed })
 }
 
-/** Aufgabenart je Stufe */
+/** Aufgabenart je Stufe (Mix-Modus) */
 function kindFor(level: Level, s: PoolSentence, rnd: () => number): TaskKind {
-  const { gaps } = parseSentence(s.ko)
+  const { gaps } = parseSentence(s.ko, s)
   const alt = gaps.some((g) => isAlternating(g.particle) || !!g.base)
   const r = rnd()
   // Schreiben steht im Mittelpunkt (Wort + Partikel von Hand); Antippen nur noch für den Einstieg
@@ -193,19 +198,38 @@ function kindFor(level: Level, s: PoolSentence, rnd: () => number): TaskKind {
   }
 }
 
+export function kindForInputMode(inputMode: InputMode | undefined, level: Level, s: PoolSentence, rnd: () => number): TaskKind {
+  if (inputMode === 'choice') return 'choice'
+  if (inputMode === 'keyboard') return 'keyboard'
+  if (inputMode === 'write') return 'write'
+  return kindFor(level, s, rnd)
+}
+
 export function makeTask(
   s: PoolSentence, level: Level, kind: TaskKind,
-  opts: { showTip?: boolean; focus?: ParticleId[]; rnd?: () => number; allowed?: ParticleId[]; fallback?: ParticleId[]; newWords?: NewWord[] } = {},
+  opts: {
+    showTip?: boolean
+    focus?: ParticleId[]
+    rnd?: () => number
+    allowed?: ParticleId[]
+    fallback?: ParticleId[]
+    newWords?: NewWord[]
+    allGaps?: boolean
+    forceChoice?: boolean
+    filledUp?: boolean
+  } = {},
 ): Task {
   const rnd = opts.rnd ?? Math.random
-  const { gaps } = parseSentence(s.ko)
-  const ask = gapsToAsk(s, level, opts.focus)
+  const { gaps } = parseSentence(s.ko, s)
+  const ask = gapsToAsk(s, level, opts.focus, opts.allGaps)
   const n = level <= 1 ? 3 : 4
   const build = (allowed?: ParticleId[]) => (kind === 'choice' || kind === 'form' ? ask.map((i) => optionsFor(gaps[i], kind, n, !!s.contrast, rnd, allowed)) : [])
   let options = build(opts.allowed)
-  // Nur eine gewählte Partikel ohne zweite Form (z. B. nur 도): erst schon gelernte Partikeln als Ablenker, sonst schreiben
+  // Nur eine gewählte Partikel ohne zweite Form (z. B. nur 도): erst schon gelernte Partikeln als Ablenker
   if (options.some((o) => o.length < 2) && opts.fallback?.length) options = build([...(opts.allowed ?? []), ...opts.fallback])
-  if (options.some((o) => o.length < 2)) {
+  // Im expliziten Antippen-Modus alle Partikeln als sinnvolle Ablenker zulassen, damit nie das Canvas erzwungen wird
+  if (options.some((o) => o.length < 2) && opts.forceChoice) options = build(undefined)
+  if (options.some((o) => o.length < 2) && !opts.forceChoice && (kind === 'choice' || kind === 'form')) {
     kind = 'write'
     options = []
   }
@@ -218,6 +242,7 @@ export function makeTask(
     showTip: opts.showTip ?? level === 1,
     level,
     ...(opts.newWords?.length ? { newWords: opts.newWords } : {}),
+    ...(opts.filledUp ? { filledUp: true } : {}),
   }
 }
 
@@ -225,7 +250,13 @@ export function makeTask(
 export function restrictSentence(s: PoolSentence, allowed: ParticleId[]): PoolSentence | null {
   const ko = restrictGaps(s.ko, allowed)
   if (ko === s.ko) return s
-  return ko.includes('{') ? { ...s, ko } : null
+  if (!ko.includes('{')) return null
+  if (!s.distractors?.length) return { ...s, ko }
+  const origGaps = parseSentence(s.ko, s).gaps
+  const keptDistractors = origGaps
+    .map((g, idx) => (allowed.includes(g.particle) ? s.distractors?.[idx] : null))
+    .filter((d): d is string[] => !!d)
+  return { ...s, ko, distractors: keptDistractors }
 }
 
 /** Alle Sätze (Pool + KI) */
@@ -304,28 +335,138 @@ export function pickSentences(
 export const TRANSLATE_PER_ROUND: Record<Level, number> = { 1: 0, 2: 1, 3: 2, 4: 3, 5: 4 }
 const fillLen = (t: Task) => t.sentence.ko.replace(/\{[^}]*\}/g, 'x').length
 
+/** Fehlende Plätze aus A1-Pool und Duell-Sätzen passend zu den gewählten Partikeln auffüllen */
+function pickFallbackA1Sentences(
+  particles: ParticleId[],
+  need: number,
+  existing: PoolSentence[],
+  rnd: () => number,
+): PoolSentence[] {
+  if (need <= 0) return []
+  const usedIds = new Set(existing.map((x) => x.id))
+  const usedPlain = new Set(existing.map((x) => fillSentence(x.ko)))
+  const out: PoolSentence[] = []
+
+  const takeFrom = (rawCands: PoolSentence[], restrict: boolean) => {
+    const cands = shuffle(rawCands, rnd)
+      .map((x) => (restrict ? restrictSentence(x, particles) : x))
+      .filter((x): x is PoolSentence => !!x && !usedIds.has(x.id) && !usedPlain.has(fillSentence(x.ko)))
+    const per = new Map<ParticleId, number>()
+    for (const s of [...existing, ...out]) per.set(s.particle, (per.get(s.particle) ?? 0) + 1)
+    while (out.length < need && cands.length) {
+      const minCount = particles.length ? Math.min(...particles.map((p) => per.get(p) ?? 0)) : 0
+      const fairIdx = cands.findIndex((c) => particles.includes(c.particle) && (per.get(c.particle) ?? 0) === minCount)
+      const idx = fairIdx >= 0 ? fairIdx : 0
+      const chosen = cands.splice(idx, 1)[0]
+      if (usedIds.has(chosen.id) || usedPlain.has(fillSentence(chosen.ko))) continue
+      usedIds.add(chosen.id)
+      usedPlain.add(fillSentence(chosen.ko))
+      out.push(chosen)
+      per.set(chosen.particle, (per.get(chosen.particle) ?? 0) + 1)
+    }
+  }
+
+  // 1. Eingebauter A1-Pool (Stufe 1–2) + passende Duell-Sätze
+  const a1Pool = POOL.filter((x) => x.level <= 2 && particles.includes(x.particle))
+  const matchingDuels = DUEL_SENTENCES.filter((x) => parseSentence(x.ko, x).gaps.some((g) => particles.includes(g.particle)))
+  takeFrom([...a1Pool, ...matchingDuels], true)
+
+  // 2. Falls noch Plätze offen sind: restlicher Pool der gewählten Partikeln
+  if (out.length < need) {
+    takeFrom(POOL.filter((x) => x.level >= 3 && particles.includes(x.particle)), true)
+  }
+
+  // 3. Notanker: allgemeine A1-Sätze
+  if (out.length < need) {
+    takeFrom(POOL.filter((x) => x.level <= 2), false)
+  }
+
+  return out
+}
+
 /** Eine Trainingsrunde */
 export function buildRound(
   state: ParticleState, particles: ParticleId[],
-  opts: { n?: number; level?: Level; hasKey?: boolean; translate?: boolean; rnd?: () => number; now?: number; vocab?: RoundVocab } = {},
+  opts: {
+    n?: number
+    level?: Level
+    hasKey?: boolean
+    translate?: boolean
+    inputMode?: InputMode
+    fillUp?: boolean
+    tappableOf?: (s: PoolSentence) => NewWord[]
+    rnd?: () => number
+    now?: number
+    vocab?: RoundVocab
+  } = {},
 ): Task[] {
   const rnd = opts.rnd ?? Math.random
+  const targetN = opts.n ?? 10
   const level = opts.level ?? effectiveLevel(state)
-  const sentences = pickSentences(state, particles, level, opts.n ?? 10, { rnd, now: opts.now, vocab: opts.vocab })
+  const mode = opts.inputMode ?? 'mix'
+  const forceChoice = mode === 'choice'
+  const strictSentences = pickSentences(state, particles, level, targetN, { rnd, now: opts.now, vocab: opts.vocab })
+  const fallbackSentences = opts.fillUp && strictSentences.length < targetN
+    ? pickFallbackA1Sentences(particles, targetN - strictSentences.length, strictSentences, rnd)
+    : []
   const learned = PARTICLE_IDS.filter((p) => !particles.includes(p) && isLearned(chapterProgress(state, p).status))
-  const tasks = sentences.map((s) =>
-    makeTask(s, level, kindFor(level, s, rnd), { rnd, focus: particles, allowed: particles, fallback: learned, newWords: opts.vocab?.newOf(s) ?? undefined }))
-  // Ganze Sätze übersetzen (Deutsch → Koreanisch), ab Stufe 2 und mit der Stufe zunehmend.
-  // Mit Key bewertet Gemini am Ende gesammelt, ohne Key gibt es Selbstkontrolle.
+
+  const strictTasks = strictSentences.map((s) =>
+    makeTask(s, level, kindForInputMode(mode, level, s, rnd), {
+      rnd,
+      focus: particles,
+      allowed: particles,
+      fallback: learned,
+      forceChoice,
+      newWords: opts.vocab?.newOf(s) ?? opts.tappableOf?.(s),
+    }),
+  )
+  const filledTasks = fallbackSentences.map((s) =>
+    makeTask(s, level, kindForInputMode(mode, level, s, rnd), {
+      rnd,
+      focus: particles,
+      allowed: particles,
+      fallback: learned,
+      forceChoice,
+      filledUp: true,
+      newWords: opts.tappableOf?.(s),
+    }),
+  )
+  const tasks = fallbackSentences.length ? shuffle([...strictTasks, ...filledTasks], rnd) : strictTasks
+
+  // Ganze Sätze übersetzen (Deutsch → Koreanisch), ab Stufe 2 und mit der Stufe zunehmend (wenn aktiviert).
   const k = Math.min(TRANSLATE_PER_ROUND[level], Math.floor(tasks.length / 2))
   if (opts.translate !== false && k > 0) {
-    // Stufe 2: der kürzeste Satz; sonst über die Runde verteilt, nach hinten hin
     const idxs = level === 2
-      ? [tasks.reduce((best, t, i) => (fillLen(t) < fillLen(tasks[best]) ? i : best), 0)]
+      ? [tasks.reduce((best, t, i) => {
+          if (t.filledUp !== tasks[best].filledUp) return t.filledUp ? best : i
+          return fillLen(t) < fillLen(tasks[best]) ? i : best
+        }, 0)]
       : Array.from({ length: k }, (_, i) => tasks.length - 1 - i * 2)
-    for (const idx of idxs) tasks[idx] = { ...tasks[idx], kind: 'translate', options: [] }
+    for (const idx of idxs) {
+      if (tasks[idx]) tasks[idx] = { ...tasks[idx], kind: 'translate', options: [] }
+    }
   }
   return tasks
+}
+
+/** Trainingsrunde für ein Verwechslungs-Duell (immer 10 Aufgaben, alle Lücken, kein Wörterbuch-Blocker) */
+export function buildDuelRound(
+  duel: ParticleDuel,
+  opts: { level?: Level; inputMode?: InputMode; rnd?: () => number; tappableOf?: (s: PoolSentence) => NewWord[] } = {},
+): Task[] {
+  const rnd = opts.rnd ?? Math.random
+  const level = opts.level ?? 2
+  const mode = opts.inputMode ?? 'mix'
+  const sentences = shuffle(duel.sentences, rnd).slice(0, 10)
+  return sentences.map((s) =>
+    makeTask(s, level, kindForInputMode(mode, level, s, rnd), {
+      rnd,
+      allGaps: true,
+      forceChoice: mode === 'choice',
+      newWords: opts.tappableOf?.(s),
+    }),
+  )
 }
 
 /** Check „kenne ich schon“: 5 Aufgaben Stufe 2–3 */
@@ -359,13 +500,13 @@ export const PASS_MARK = 4 // von 5
 // ---------- Satzprüfung (Pool und KI) ----------
 
 /** Liefert einen Fehlertext oder null, wenn der Satz in Ordnung ist */
-export function validateSentence(s: Pick<PoolSentence, 'ko' | 'de' | 'particle' | 'lesson'>): string | null {
+export function validateSentence(s: Pick<PoolSentence, 'ko' | 'de' | 'particle' | 'lesson' | 'accepted' | 'altNote' | 'distractors' | 'contractionHint'>): string | null {
   if (!s.ko || !/[가-힣]/.test(s.ko)) return 'kein koreanischer Text'
   if (!s.de?.trim()) return 'keine Übersetzung'
   if (!PARTICLE_IDS.includes(s.particle)) return 'unbekannte Partikel'
   let parsed
   try {
-    parsed = parseSentence(s.ko)
+    parsed = parseSentence(s.ko, s)
   } catch (e) {
     return (e as Error).message
   }
@@ -374,6 +515,10 @@ export function validateSentence(s: Pick<PoolSentence, 'ko' | 'de' | 'particle' 
   for (const g of parsed.gaps) {
     if (g.base) continue
     if (!g.noun) return `Lücke ohne Wort davor (${s.ko})`
+    if (g.answer === NULL_PARTICLE) {
+      if (!NO_E_TIME_WORDS.includes(g.noun)) return `∅ nur nach Zeitwörtern ohne 에 (${g.noun})`
+      continue
+    }
     if (isAlternating(g.particle) && g.answer !== '하고' && g.answer !== formFor(g.particle, g.noun)) {
       return `falsche Form: ${g.noun}${g.answer} (richtig: ${g.noun}${formFor(g.particle, g.noun)})`
     }
