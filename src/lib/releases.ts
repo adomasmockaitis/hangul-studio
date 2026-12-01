@@ -24,6 +24,14 @@ export interface Release {
 }
 export const RELEASES: Release[] = [
   {
+    id: '2026-12-particles-strict-vocab',
+    size: 'minor',
+    title: 'Neu in Hangul Studio',
+    subtitle: 'Partikel-Trainer streng',
+    features: [],
+    summary: 'Sind neue Wörter im Partikel-Trainer ausgeschaltet, kommen in den Übungssätzen jetzt wirklich nur Wörter aus deinem Wörterbuch vor – ähnlich aussehende fremde Wörter (z. B. 사과 bei 사) werden erkannt und aussortiert.',
+  },
+  {
     id: '2026-12-conj-selection',
     size: 'major',
     title: 'Neu in Hangul Studio',

@@ -320,3 +320,41 @@ describe('Runde mit kleinem Wortschatz (Demo-Wörter)', () => {
     }
   })
 })
+
+describe('Strenger Modus (neue Wörter aus)', () => {
+  it('lässt alle eingebauten Sätze zu, wenn die ganze Wortliste bekannt ist', () => {
+    const gloss = GLOSSARY.map((g) => ({ ko: g.ko, kind: g.kind }))
+    const bad = POOL_ALL.flatMap((s) => {
+      const r = checkVocab(s.ko, gloss, [], true)
+      return [...r.unknown, ...r.newWords].map((t) => `${t} (${s.ko})`)
+    })
+    expect(bad).toEqual([])
+  })
+  it('kurze bekannte Wörter verdecken keine längeren unbekannten (사 ≠ 사과, 자다 ≠ 자주)', () => {
+    const known = knownLemmas([{ korean: '사', wordType: 'noun' }, { korean: '자다', wordType: 'verb' }, { korean: '먹다', wordType: 'verb' }, { korean: '저', wordType: 'noun' }])
+    const gloss = GLOSSARY.map((g) => ({ ko: g.ko, kind: g.kind }))
+    expect(checkVocab('저는 사과를 먹어요', known, gloss, true).newWords).toEqual(['사과'])
+    expect(checkVocab('저는 자주 자요', known, gloss, true).newWords).toEqual(['자주'])
+    // ohne Wortliste: unbekannt statt fälschlich bekannt
+    expect(checkVocab('저는 사랑해요', known, [], true).unknown).toEqual(['사랑해요'])
+  })
+  it('eine Runde ohne neue Wörter enthält nur Wörter aus dem Wörterbuch', async () => {
+    // Wörterbuch: ein Teil der Wortliste (jedes zweite Wort), der Rest ist „fremd“
+    const demo = GLOSSARY.filter((_, i) => i % 2 === 0).map((g) => ({ korean: g.ko, wordType: g.kind === 'verb' ? ('verb' as const) : ('noun' as const) }))
+    const rv = makeRoundVocab(demo, GLOSSARY, { perRound: 0, perSentence: 1 })
+    // KI-Satz, der ein fremdes Wort selbst angibt, fällt weg
+    expect(rv.newOf({ id: 'x', ko: '저{는} 가요', vocab: [{ ko: '사과', de: 'Apfel' }] })).toBeNull()
+    const counts: number[] = []
+    for (const level of [1, 3, 5] as const) {
+      const tasks = buildR(emptyPS(), ['ga', 'reul', 'neun', 'e'], { n: 10, level, vocab: rv })
+      counts.push(tasks.length)
+      for (const t of tasks) {
+        expect(t.newWords ?? []).toEqual([])
+        const r = checkVocab(t.sentence.ko, knownLemmas(demo), GLOSSARY.map((g) => ({ ko: g.ko, kind: g.kind })), true)
+        expect([...r.unknown, ...r.newWords], t.sentence.ko).toEqual([])
+      }
+    }
+    console.log('Aufgaben je Stufe (streng):', counts)
+    expect(counts.some((n) => n > 0)).toBe(true)
+  })
+})

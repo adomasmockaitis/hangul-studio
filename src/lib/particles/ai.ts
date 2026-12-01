@@ -47,7 +47,7 @@ export function buildGeneratePrompt(opts: {
   const needText = nw.need === 'verb' ? ' Wähle dafür vor allem häufige Verben und Adjektive.' : nw.need === 'noun' ? ' Wähle dafür vor allem häufige Nomen.' : ''
   const wordRule =
     nw.perRound <= 0
-      ? `Verwende AUSSCHLIESSLICH Wörter aus dieser Liste (auch Pronomen wie 저 und Verben wie 있다/하다 nur, wenn sie in der Liste stehen). "vocab" bleibt leer. Lass lieber einen Satz weg, als ein anderes Wort zu benutzen.`
+      ? `Verwende AUSSCHLIESSLICH Wörter aus dieser Liste – ohne jede Ausnahme (auch Pronomen wie 저, Fragewörter, Adverbien wie 자주/잘/너무 und Verben wie 있다/하다 nur, wenn sie in der Liste stehen). Zur Kontrolle listest du in "vocab" JEDES verwendete Wort (keine Partikeln) in der Grundform genau so geschrieben wie in der Liste, mit deutscher Bedeutung. Ein Satz mit einem Wort, das nicht in der Liste steht, wird verworfen – lass ihn lieber weg.`
       : nw.buildUp
         ? `Der Wortschatz der lernenden Person ist noch klein. Führe in dieser Runde insgesamt ${nw.perRound} neue, sehr häufige Grundwörter ein (höchstens ${nw.perSentence} pro Satz) und verwende jedes neue Wort möglichst in mehreren Sätzen.${needText} Alle übrigen Wörter MÜSSEN aus der Liste stammen.`
         : `Verwende vor allem Wörter aus der Liste. Nur wenn es nicht anders geht, darfst du insgesamt höchstens ${nw.perRound} neue Wörter einbauen (höchstens ${nw.perSentence} pro Satz) – nie einen Satz aus lauter neuen Wörtern.`
@@ -114,7 +114,7 @@ export function parseGenerated(text: string, particles: ParticleId[], level: Lev
         ? (o.vocab as Record<string, unknown>[])
             .filter((v) => v && typeof v.ko === 'string' && /[가-힣]/.test(v.ko) && typeof v.de === 'string')
             .map((v) => ({ ko: String(v.ko).trim(), de: String(v.de).trim() }))
-            .slice(0, 3)
+            .slice(0, 12)
         : undefined,
       createdAt: now,
     }

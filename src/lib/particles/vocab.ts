@@ -50,6 +50,33 @@ const VERB_ENDING_START = new Set([...'아어여요고서지는니면세시셔�
 /** Silben, mit denen nach einem Nomen eine Partikel, Kopula oder Endung beginnen kann (학교에서, 학생이에요, 친구들과, 공부해요) */
 const NOUN_SUFFIX_START = new Set([...'이가은는을를에의도만와과랑께들처보부까마로으예입였야아요씩쯤님한밖조뿐나든라하해했할합되돼됐시적스인일'])
 
+/** Partikeln und Wortbausteine, die im strengen Modus nach einem Nomen stehen dürfen (auch hintereinander: 친구들에게도) */
+const NOUN_MORPHS = [
+  '들', '께서', '에게서', '한테서', '에서', '에게', '한테', '께', '에', '엔', '의', '이랑', '랑', '하고', '으로', '로', '까지', '부터',
+  '보다', '처럼', '같이', '밖에', '쯤', '씩', '마다', '뿐', '조차', '마저', '이나', '나', '이든지', '든지', '이', '가', '은', '는', '을', '를',
+  '도', '만', '와', '과', '요', '님',
+].sort((a, b) => b.length - a.length)
+/** Kopula am Ende (학생이에요, 의사예요, 친구였어요 …) */
+const COPULA = new Set([
+  '이에요', '예요', '입니다', '입니까', '이다', '였어요', '이었어요', '였습니다', '이었습니다', '였다', '이었다', '이야', '야', '인데', '인데요',
+  '이고', '고', '이지만', '지만', '이라서', '라서', '이라고', '라고', '이니까', '니까', '이죠', '죠', '일까요', '인가요', '이세요', '세요',
+  '이었고', '였고', '이네요', '네요', '이잖아요', '잖아요', '일', '인',
+])
+/** Silben, mit denen aus einem Nomen ein Verb wird (공부해요, 걱정돼요) */
+const VERBALIZER = new Set([...'하해했할한합함되돼됐된될됩'])
+
+/** Ist der Rest nach einem Nomen eine echte Folge aus Partikeln, Kopula oder 하다/되다-Endung? */
+function nounRestOk(rest: string, first = true): boolean {
+  if (!rest) return true
+  if (COPULA.has(rest)) return true
+  // 하다/되다 nur direkt am Nomen (공부해요), nicht nach einer Partikel (사+랑+해요 ≠ 사랑해요)
+  if (first && VERBALIZER.has(rest[0])) {
+    const rem = rest.slice(1)
+    if (!rem || VERB_ENDING_START.has(rem[0])) return true
+  }
+  return NOUN_MORPHS.some((m) => rest.startsWith(m) && nounRestOk(rest.slice(m.length), false))
+}
+
 /** Ist `syl` eine Beugungsform der Stammsilbe `stem` (gleicher Anlaut, passender Vokal und Auslaut)? */
 function inflects(syl: string, stem: string): boolean {
   if (syl === stem) return true
@@ -81,11 +108,12 @@ export function lemmasOfEntry(korean: string, wordType?: WordItem['wordType']): 
  * Deckt das Grundwort diese Wortgruppe ab? Streng: nach einem Nomen muss eine Partikel/Endung folgen,
  * ein Verb muss als echte Beugung erkennbar sein (sonst wären 학교 ← 하다 oder 이름 ← 이 „bekannt“).
  */
-export function covers(token: string, lemma: Lemma): boolean {
+export function covers(token: string, lemma: Lemma, strict = false): boolean {
   if (lemma.kind !== 'verb' || !/다$/.test(lemma.ko) || lemma.ko.length < 2) {
     if (!token.startsWith(lemma.ko)) return false
     const rest = token.slice(lemma.ko.length)
-    return !rest || NOUN_SUFFIX_START.has(rest[0])
+    // Streng: der ganze Rest muss aus Partikeln/Kopula bestehen (nicht nur die erste Silbe passen)
+    return strict ? nounRestOk(rest) : !rest || NOUN_SUFFIX_START.has(rest[0])
   }
   const stem = lemma.ko.slice(0, -1)
   const head = stem.slice(0, -1)
@@ -106,12 +134,12 @@ export function covers(token: string, lemma: Lemma): boolean {
 }
 
 /** Bestes (längstes) passendes Grundwort für eine Wortgruppe */
-export function coveringLemma(token: string, lemmas: Lemma[]): Lemma | null {
+export function coveringLemma(token: string, lemmas: Lemma[], strict = false): Lemma | null {
   // Genau dieses Wort (z. B. 저) geht vor jeder Beugungs-Vermutung
   const exact = lemmas.find((l) => l.ko === token && l.kind !== 'verb')
   if (exact) return exact
   let best: Lemma | null = null
-  for (const l of lemmas) if (covers(token, l) && (!best || l.ko.length > best.ko.length)) best = l
+  for (const l of lemmas) if (covers(token, l, strict) && (!best || l.ko.length > best.ko.length)) best = l
   return best
 }
 
@@ -122,13 +150,24 @@ export interface VocabCheck {
   unknown: string[]
 }
 
-/** Prüft einen Satz: `known` = eigenes Wörterbuch, `extra` = erklärte neue Wörter (KI-Angabe oder Wortliste) */
-export function checkVocab(ko: string, known: Lemma[], extra: Lemma[]): VocabCheck {
+/**
+ * Prüft einen Satz: `known` = eigenes Wörterbuch, `extra` = erklärte neue Wörter (KI-Angabe oder Wortliste).
+ * Passt ein längeres Wort aus `extra` (사과) besser als ein kurzes bekanntes (사), ist es ein neues Wort.
+ * `strict`: Partikeln nach Nomen werden vollständig geprüft.
+ */
+export function checkVocab(ko: string, known: Lemma[], extra: Lemma[], strict = false): VocabCheck {
   const newWords: string[] = []
   const unknown: string[] = []
+  const knownKo = new Set(known.map((l) => l.ko))
   for (const t of tokensOf(ko)) {
-    if (coveringLemma(t, known)) continue
-    const l = coveringLemma(t, extra)
+    const k = coveringLemma(t, known, strict)
+    const e = coveringLemma(t, extra, strict)
+    // Nomen (sichere Zerlegung) schlägt Verb-Vermutung (자주 ≠ 자다, aber 저는 ≠ 젖다); bei gleicher Art gewinnt das längere Wort
+    const isVerb = (l: Lemma) => l.kind === 'verb' && /다$/.test(l.ko)
+    const longerNew =
+      !!e && !knownKo.has(e.ko) && (!k || (isVerb(k) === isVerb(e) ? e.ko.length > k.ko.length : isVerb(k)))
+    if (k && !longerNew) continue
+    const l = e
     if (l) {
       if (!newWords.includes(l.ko)) newWords.push(l.ko)
     } else unknown.push(t)
@@ -196,6 +235,9 @@ export interface RoundVocab {
   perSentence: number
 }
 
+/** Partikeln, falls die KI sie trotzdem als Wort angibt */
+const PARTICLE_WORDS = new Set(['이', '가', '은', '는', '을', '를', '에', '에서', '의', '도', '만', '와', '과', '랑', '이랑', '하고', '에게', '한테', '께', '로', '으로', '까지', '부터'])
+
 /** Prüfer für eine Runde: eigenes Wörterbuch gegen Satz, Erklärungen aus KI-Angaben oder der Wortliste */
 export function makeRoundVocab(
   words: Pick<WordItem, 'korean' | 'wordType'>[],
@@ -203,6 +245,13 @@ export function makeRoundVocab(
   budget: { perRound: number; perSentence: number },
 ): RoundVocab {
   const known = knownLemmas(words)
+  const strict = budget.perRound <= 0
+  const knownKo = new Set(known.map((l) => l.ko))
+  /** Grundform aus der KI-Angabe: steht im Wörterbuch (oder ist 이다/아니다 bzw. Nomen + 하다 eines bekannten Nomens) */
+  const isKnownBase = (ko: string) => {
+    const w = ko.replace(/[^가-힣]/g, '')
+    return !w || knownKo.has(w) || PARTICLE_WORDS.has(w) || w === '이다' || w === '아니다' || (/(하|되)다$/.test(w) && knownKo.has(w.slice(0, -2)))
+  }
   const gloss = glossary.map((g) => ({ ko: g.ko, kind: g.kind }))
   const glossDe = new Map(glossary.map((g) => [g.ko, g]))
   const cache = new Map<string, NewWord[] | null>()
@@ -214,8 +263,10 @@ export function makeRoundVocab(
       if (cache.has(key)) return cache.get(key)!
       const aiDe = new Map((s.vocab ?? []).map((v) => [v.ko, v.de]))
       const ai: Lemma[] = (s.vocab ?? []).flatMap((v) => lemmasOfEntry(v.ko))
-      const r = checkVocab(s.ko, known, [...ai, ...gloss])
-      const out = r.unknown.length
+      const r = checkVocab(s.ko, known, [...ai, ...gloss], strict)
+      // Streng (neue Wörter aus): kein einziges Wort außerhalb des Wörterbuchs – auch keins, das die KI selbst als Wort angibt
+      const aiForeign = strict && (s.vocab ?? []).some((v) => !isKnownBase(v.ko))
+      const out = r.unknown.length || (strict && (r.newWords.length || aiForeign))
         ? null
         : r.newWords.map((ko) => {
             const g = glossDe.get(ko)
