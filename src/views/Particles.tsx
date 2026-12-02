@@ -644,6 +644,8 @@ function GapTask({ task, onDone, last, finishLabel }: { task: Task; onDone: (a: 
   const [given, setGiven] = useState<string[]>([])
   const [okList, setOkList] = useState<boolean[]>([])
   const [showTip, setShowTip] = useState(task.showTip)
+  /** Deutsche Übersetzung erst nach Klick auf den Tipp-Button (auch wenn Tipps automatisch offen sind). */
+  const [showDe, setShowDe] = useState(false)
   const [typed, setTyped] = useState('')
   const [writeDone, setWriteDone] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -758,16 +760,19 @@ function GapTask({ task, onDone, last, finishLabel }: { task: Task; onDone: (a: 
           {task.ask.length > 1 && !complete && ` · Lücke ${step + 1} von ${task.ask.length}`}
         </p>
         <SentenceView parsed={parsed} ask={task.ask} current={complete ? -1 : gapIndex} given={given} okList={okList} complete={complete} newWords={task.newWords} wholeWord={task.kind === 'write'} />
-        <p className="mt-3 text-center text-label-2">{task.sentence.de}</p>
+        {(showDe || complete) && <p className="fade-up mt-3 text-center text-label-2">{task.sentence.de}</p>}
         {task.newWords?.length ? <p className="mt-1 text-center text-xs text-label-3">Unterstrichen = unbekanntes Wort, antippen für die Bedeutung</p> : null}
         {!complete && (
           <div className="mt-3 text-center">
-            {showTip ? (
+            {showTip && (
               <div className="fade-up mx-auto max-w-lg space-y-1 rounded-2xl bg-yellow/15 p-3 text-left text-sm">
                 {tips.map((t) => <p key={t} className="flex gap-2"><Lightbulb size={15} className="mt-0.5 shrink-0 text-orange" /> {t}</p>)}
               </div>
-            ) : (
-              <button className="text-sm font-medium text-blue" onClick={() => setShowTip(true)}><Lightbulb size={14} className="inline" /> Tipp anzeigen</button>
+            )}
+            {!showDe && (
+              <button className={`text-sm font-medium text-blue ${showTip ? 'mt-2' : ''}`} onClick={() => { setShowTip(true); setShowDe(true) }}>
+                <Lightbulb size={14} className="inline" /> {showTip ? 'Übersetzung anzeigen' : 'Tipp & Übersetzung anzeigen'}
+              </button>
             )}
           </div>
         )}

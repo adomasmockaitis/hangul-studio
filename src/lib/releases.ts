@@ -24,6 +24,14 @@ export interface Release {
 }
 export const RELEASES: Release[] = [
   {
+    id: '2026-12-particles-translation-tip',
+    size: 'minor',
+    title: 'Übersetzung erst auf Tipp',
+    subtitle: 'Partikel-Trainer',
+    features: [],
+    summary: 'Im Partikel-Trainer erscheint die deutsche Übersetzung erst nach „Tipp & Übersetzung anzeigen“ – so übst du ohne Abkürzung.',
+  },
+  {
     id: '2026-12-particles-phase1',
     size: 'major',
     title: 'Neu in Hangul Studio',
