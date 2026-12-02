@@ -1,4 +1,5 @@
 import { BookCheck, Flame, Gauge, Play, Plus, RotateCcw, Target } from 'lucide-react'
+import { ExamWidget } from '../components/ExamWidget'
 import { List, ListRow, PageHeader, Sheet } from '../components/ui'
 import { navigate } from '../lib/route'
 import { useMemo, useState } from 'react'
@@ -108,6 +109,8 @@ export function Dashboard() {
           </p>
         </section>
       )}
+
+      <ExamWidget />
 
       <div className="mb-5 grid grid-cols-3 gap-3 sm:gap-4">
         {stats.map((s, i) => {

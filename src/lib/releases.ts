@@ -7,7 +7,7 @@
  *                    aber als Zeile unter „Außerdem“, sobald ein großes Update angezeigt wird.
  * Das Fenster erscheint höchstens einmal pro Besuch: ein Fenster, bis zu 3 große Updates untereinander.
  */
-export type ReleaseIcon = 'cloud' | 'shield' | 'bell' | 'clock' | 'pin' | 'check' | 'pointer' | 'sparkles' | 'layers' | 'back' | 'folder' | 'gauge' | 'ear' | 'puzzle' | 'volume' | 'swords' | 'keyboard'
+export type ReleaseIcon = 'cloud' | 'shield' | 'bell' | 'clock' | 'pin' | 'check' | 'pointer' | 'sparkles' | 'layers' | 'back' | 'folder' | 'gauge' | 'ear' | 'puzzle' | 'volume' | 'swords' | 'keyboard' | 'graduation'
 
 export interface Release {
   /** Eindeutige Kennung */
@@ -23,6 +23,32 @@ export interface Release {
   cta?: 'sync'
 }
 export const RELEASES: Release[] = [
+  {
+    id: '2026-12-exam-mode',
+    size: 'major',
+    title: 'Neu in Hangul Studio',
+    subtitle: 'Klausur-Simulation (A1)',
+    features: [
+      {
+        icon: 'graduation',
+        color: '#007aff',
+        title: 'Klausur-Simulation im eigenen Tab',
+        text: 'Schreibe eine vollständige 90-Minuten-Klausur in 4 Teilen aus deinem aktiven Wortschatz – per Handschrift oder Tastatur, mit Aufgabenverzeichnis, Markierungen und automatischer Zwischenspeicherung.',
+      },
+      {
+        icon: 'check',
+        color: '#34c759',
+        title: 'Note & Auswertung',
+        text: 'Nach der Abgabe erhältst du deine Note von 1,0 bis 5,0, die Punkte je Teil sowie zu jeder Aufgabe Lösung und Begründung inklusive KI-Bewertung der freien Antworten und Übersetzungen.',
+      },
+      {
+        icon: 'gauge',
+        color: '#5856d6',
+        title: 'Startseiten-Widget',
+        text: 'Behalte auf der Startseite deine letzte Note und den Mini-Verlauf der letzten 5 Klausuren im Blick oder setze eine laufende Klausur direkt fort.',
+      },
+    ],
+  },
   {
     id: '2026-12-particles-translation-tip',
     size: 'minor',

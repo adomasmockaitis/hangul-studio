@@ -1,27 +1,52 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
+import type { Tab } from './route'
 
 /**
- * Läuft gerade ein Test (Quiz/Diktat)? Die Navigation fragt dann nach, bevor das Wörterbuch geöffnet wird –
- * dort stünden die Lösungen. Alle anderen Seiten lassen den Test einfach im Hintergrund weiterlaufen.
+ * Läuft gerade ein Test (Quiz/Diktat) oder eine Klausur?
+ * - Quiz/Diktat (ohne allowedTabs): nur der Wechsel ins Wörterbuch fragt nach; alle anderen Tabs laufen normal.
+ * - Klausur (mit allowedTabs): alle nicht erlaubten Tabs sind in der Navigation gesperrt (Schloss) und fragen vor dem Abgeben nach.
  */
-interface ActiveTest {
+export interface ActiveTest {
   label: string
   end: () => void
+  allowedTabs?: Tab[]
 }
 
 let current: ActiveTest | null = null
+const listeners = new Set<() => void>()
+const emit = () => listeners.forEach((l) => l())
 
 export const getActiveTest = () => current
 
-export function useActiveTest(active: boolean, label: string, end: () => void) {
+export function useCurrentActiveTest(): ActiveTest | null {
+  return useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb)
+      return () => listeners.delete(cb)
+    },
+    () => current,
+  )
+}
+
+export function useActiveTest(active: boolean, label: string, end: () => void, allowedTabs?: Tab[]) {
   const endRef = useRef(end)
   endRef.current = end
+  const tabsKey = allowedTabs?.join(',') ?? ''
   useEffect(() => {
     if (!active) return
-    const entry: ActiveTest = { label, end: () => endRef.current() }
-    current = entry
-    return () => {
-      if (current === entry) current = null
+    const entry: ActiveTest = {
+      label,
+      end: () => endRef.current(),
+      ...(allowedTabs ? { allowedTabs } : {}),
     }
-  }, [active, label])
+    current = entry
+    emit()
+    return () => {
+      if (current === entry) {
+        current = null
+        emit()
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, label, tabsKey])
 }
