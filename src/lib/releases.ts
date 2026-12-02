@@ -24,6 +24,14 @@ export interface Release {
 }
 export const RELEASES: Release[] = [
   {
+    id: '2026-12-particles-active-folders',
+    size: 'minor',
+    title: 'Partikel-Trainer nur mit aktiven Ordnern',
+    subtitle: 'Partikel-Trainer',
+    features: [],
+    summary: 'Der Partikel-Trainer nutzt jetzt nur noch Wörter aus aktiven Ordnern – pausierte Ordner bleiben außen vor.',
+  },
+  {
     id: '2026-12-exam-mode',
     size: 'major',
     title: 'Neu in Hangul Studio',

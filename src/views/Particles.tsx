@@ -32,6 +32,7 @@ import {
 } from '../lib/particles/forms'
 import type { PoolSentence } from '../lib/particles/pool'
 import { useApp } from '../store'
+import { activeOnly } from '../lib/folders'
 import type { WordItem } from '../types'
 import { SlowButton } from '../components/SlowButton'
 
@@ -1084,7 +1085,9 @@ const NEW_WORDS_FOLDER = 'Partikel-Trainer'
 
 function TrainSession({ particles: selection, duel, onExit }: { particles: ParticleId[]; duel?: ParticleDuel; onExit: () => void }) {
   const app = useApp()
-  const { particles, updateParticles, settings, words } = app
+  const { particles, updateParticles, settings } = app
+  // Nur Wörter aus aktiv gelernten Ordnern (pausierte Ordner bleiben außen vor) – für Satzauswahl und KI
+  const words = useMemo(() => activeOnly(app.words, app.folders), [app.words, app.folders])
   const toast = useToast()
   const key = settings.geminiApiKey.trim()
   const { inputMode, translationsOn } = useParticlePrefs(Boolean(key))
