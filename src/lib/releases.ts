@@ -24,6 +24,14 @@ export interface Release {
 }
 export const RELEASES: Release[] = [
   {
+    id: '2026-12-dictionary-pdf',
+    size: 'minor',
+    title: 'Wörterbuch als PDF exportieren',
+    subtitle: 'Wörterbuch',
+    features: [],
+    summary: 'Wörterbuch lässt sich als PDF exportieren (Ordner und Reihenfolge wählbar).',
+  },
+  {
     id: '2026-12-particles-active-folders',
     size: 'minor',
     title: 'Partikel-Trainer nur mit aktiven Ordnern',

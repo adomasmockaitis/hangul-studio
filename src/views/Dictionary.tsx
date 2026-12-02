@@ -1,8 +1,8 @@
 ﻿import { useMemo, useState } from 'react'
 import {
-  AlertCircle, Check, ChevronLeft, ChevronRight, CircleDashed, Copy, Folder as FolderIcon, FolderInput, FolderPlus, GraduationCap, Loader2, Pencil, Plus, ScanText, Search, Sparkles, Tag, Trash2, Volume2,
+  AlertCircle, Check, ChevronLeft, ChevronRight, CircleDashed, Copy, FileDown, Folder as FolderIcon, FolderInput, FolderPlus, GraduationCap, Loader2, Pencil, Plus, ScanText, Search, Sparkles, Tag, Trash2, Volume2,
 } from 'lucide-react'
-import { List, ListRow, PageHeader, Sheet, Toggle, useConfirm } from '../components/ui'
+import { List, ListRow, PageHeader, Segmented, Sheet, Toggle, useConfirm } from '../components/ui'
 import { parseTags } from '../components/UploadScanner'
 import { openScanner, useScanState } from '../components/ScanHost'
 import { DuplicateGroups } from '../components/DuplicateGroups'
@@ -10,7 +10,8 @@ import { WordVoiceRows } from '../components/WordVoiceRows'
 import { setPendingLearn } from '../lib/selection'
 import { WEAK_FOLDER, WEAK_FOLDER_NAME, weakWordIds } from '../lib/srs'
 import { findDictDuplicates, type DupEntry, type DupGroup } from '../lib/scanDuplicates'
-import { canAddSubfolder, chapterTagSuggestions, countWords, effectiveFolder, folderPath, pausedFolderIds, sortFolders } from '../lib/folders'
+import { canAddSubfolder, chapterTagSuggestions, countWords, descendantIds, effectiveFolder, folderPath, pausedFolderIds, sortFolders } from '../lib/folders'
+import { buildDictionaryPrintHtml, printHtml, type DictionaryPrintOrder } from '../lib/dictionaryPdf'
 import { completeWord } from '../lib/gemini'
 import { navigate, useRoute } from '../lib/route'
 import { playSound } from '../lib/sounds'
@@ -125,6 +126,46 @@ export function Dictionary() {
   const [deleteSheet, setDeleteSheet] = useState<Folder | null>(null)
   const [offerDone, setOfferDone] = useState(() => getItem<boolean>(K_CHAPTER_OFFER, false))
   const [notice, setNotice] = useState('')
+  const [pdfOpen, setPdfOpen] = useState(false)
+  const [pdfFolders, setPdfFolders] = useState<Set<string>>(() => new Set())
+  const [pdfIncludeNoFolder, setPdfIncludeNoFolder] = useState(true)
+  const [pdfOrder, setPdfOrder] = useState<DictionaryPrintOrder>('ko-de')
+
+  const openPdfDialog = () => {
+    if (current) {
+      setPdfFolders(descendantIds(folders, current.id))
+      setPdfIncludeNoFolder(false)
+    } else if (place === NO_FOLDER) {
+      setPdfFolders(new Set())
+      setPdfIncludeNoFolder(true)
+    } else {
+      setPdfFolders(new Set(folders.map((f) => f.id)))
+      setPdfIncludeNoFolder(true)
+    }
+    setPdfOpen(true)
+  }
+
+  const togglePdfFolder = (id: string) => {
+    const ids = descendantIds(folders, id)
+    setPdfFolders((prev) => {
+      const next = new Set(prev)
+      const checked = prev.has(id)
+      for (const x of ids) {
+        if (checked) next.delete(x)
+        else next.add(x)
+      }
+      return next
+    })
+  }
+
+  const exportWordCount = useMemo(() => {
+    let n = 0
+    for (const w of words) {
+      const f = effectiveFolder(w, folderIds)
+      if (f === null ? pdfIncludeNoFolder : pdfFolders.has(f)) n++
+    }
+    return n
+  }, [words, folderIds, pdfIncludeNoFolder, pdfFolders])
 
   const counts = useMemo(() => countWords(folders, words), [folders, words])
   const paused = useMemo(() => pausedFolderIds(folders), [folders])
@@ -261,6 +302,7 @@ export function Dictionary() {
           <div className="flex flex-nowrap gap-2">
             {/* Auf dem Handy nur Symbole – sonst brechen die Knöpfe in zwei Zeilen um */}
             {place === '' && <button className="btn-soft max-sm:!px-3" aria-label="Datei scannen" title="Datei scannen" onClick={() => openScanner(current?.id ?? null)}><ScanText size={16} /> <span className="hidden sm:inline">Datei scannen</span></button>}
+            <button className="btn-soft max-sm:!px-3" aria-label="Als PDF exportieren" title="Als PDF exportieren" onClick={openPdfDialog}><FileDown size={16} /> <span className="hidden sm:inline">Als PDF exportieren</span></button>
             {canSub && (
               <button className="btn-soft max-sm:!px-3" aria-label={current ? 'Unterordner anlegen' : 'Neuer Ordner'} title={current ? 'Unterordner' : 'Neuer Ordner'} onClick={() => setNameSheet({ mode: 'new', parentId: current?.id ?? null, name: '' })}>
                 <FolderPlus size={16} /> <span className="hidden sm:inline">{current ? 'Unterordner' : 'Neuer Ordner'}</span>
@@ -655,6 +697,107 @@ export function Dictionary() {
             </div>
           </div>
         )}
+      </Sheet>
+
+      <Sheet open={pdfOpen} onClose={() => setPdfOpen(false)} title="Als PDF exportieren">
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="label">Ordner auswählen</p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="btn-soft !min-h-8 !px-3 text-xs"
+                onClick={() => {
+                  setPdfFolders(new Set(folders.map((f) => f.id)))
+                  setPdfIncludeNoFolder(true)
+                }}
+              >
+                Alle auswählen
+              </button>
+              <button
+                type="button"
+                className="btn-soft !min-h-8 !px-3 text-xs"
+                onClick={() => {
+                  setPdfFolders(new Set())
+                  setPdfIncludeNoFolder(false)
+                }}
+              >
+                Alle abwählen
+              </button>
+            </div>
+          </div>
+
+          <div className="max-h-60 space-y-1 overflow-y-auto rounded-2xl bg-fill-4 p-3">
+            {flatTree(folders).map(({ f, depth }) => (
+              <label
+                key={f.id}
+                className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 transition hover:bg-fill-3"
+                style={{ paddingLeft: `${depth * 18 + 8}px` }}
+              >
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 shrink-0 accent-blue"
+                  checked={pdfFolders.has(f.id)}
+                  onChange={() => togglePdfFolder(f.id)}
+                />
+                <span className="min-w-0 flex-1 truncate text-sm">{f.name}</span>
+                <span className="text-xs text-label-2 tabular-nums">{counts.get(f.id) ?? 0}</span>
+              </label>
+            ))}
+            <label className="flex cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 transition hover:bg-fill-3">
+              <input
+                type="checkbox"
+                className="h-4 w-4 shrink-0 accent-blue"
+                checked={pdfIncludeNoFolder}
+                onChange={(e) => setPdfIncludeNoFolder(e.target.checked)}
+              />
+              <span className="min-w-0 flex-1 truncate text-sm">Ohne Ordner</span>
+              <span className="text-xs text-label-2 tabular-nums">{noFolderCount}</span>
+            </label>
+          </div>
+
+          <div>
+            <p className="label mb-1.5">Reihenfolge</p>
+            <Segmented
+              label="Reihenfolge"
+              value={pdfOrder}
+              onChange={setPdfOrder}
+              options={[
+                { value: 'ko-de', label: 'Koreanisch → Deutsch' },
+                { value: 'de-ko', label: 'Deutsch → Koreanisch' },
+              ]}
+            />
+          </div>
+
+          <div className="space-y-1 text-sm text-label-2">
+            <p className="font-medium text-label-1 tabular-nums">
+              {exportWordCount} {exportWordCount === 1 ? 'Wort wird' : 'Wörter werden'} exportiert.
+            </p>
+            <p>Im Druckdialog ‚Als PDF speichern‘ wählen.</p>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button" className="btn-soft" onClick={() => setPdfOpen(false)}>Abbrechen</button>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={exportWordCount === 0}
+              onClick={() => {
+                const html = buildDictionaryPrintHtml({
+                  words,
+                  folders,
+                  selectedFolderIds: pdfFolders,
+                  includeNoFolder: pdfIncludeNoFolder,
+                  order: pdfOrder,
+                })
+                printHtml(html)
+                setPdfOpen(false)
+              }}
+            >
+              Exportieren
+            </button>
+          </div>
+        </div>
       </Sheet>
     </div>
   )
