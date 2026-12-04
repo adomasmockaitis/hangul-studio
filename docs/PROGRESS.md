@@ -4,8 +4,29 @@ Kompaktes Übergabe-Log. Neueste Einträge oben im Abschnitt „Aktueller Stand�
 
 ## Aktueller Stand
 
-- **Phase:** 0 und 1 abgeschlossen (Gate grün). Nächste Phase: **2** (Design-System, 5-Tab-Shell, No-Scroll-Übungsrahmen, 2-Set-Tastatur).
-- **Blocker:** keine kritischen.
+- **Phase:** 0–8 umgesetzt, Phase 9 teilweise.
+- **Blocker:** keine.
+
+## Statusbericht Tageslauf 04.12.2026 (Phasen 2–9)
+
+**Erledigt (04.12.2026, ca. 06:40–08:00, autonom):** Phase 2 (Design-System, 5-Tab-Shell, ExerciseShell, HangulCanvas v2, 2-Set-Tastatur), Phase 3 (Wörterbuch inkl. Scanner, Starter-Pakete, Hygiene; 3-Stufen-Vokabellernen, Quiz, Diktat), Phase 4 (Hangul-Werkstatt), Phase 5 (Morphologie-/Partikel-Engine, 136 Satz-Schablonen mit 48-h-Cooldown, Grammatik-Labor, Fehlersuche, Beugungs-Trainer), Phase 6 (18 Geschichten, Klick-Reader, Lernbibliothek, KI-Generator), Phase 7 (Aussprache-Coach, Szenario-Calls Live API + Push-to-Talk), Phase 8 (Kurs-Pfad, Heute-Dashboard, Klausur-Simulation, Onboarding, Labor), Phase 9.3 (Code-Splitting: Haupt-Bundle 1,46 MB → 336 KB).
+
+**Qualitäts-Gate:** `npm run typecheck` 0 Fehler · `npm test` 828/828 grün (48 Dateien) · `npm run build` ok. Im Browser (localhost) geprüft: alle Tabs, Starter-Import (248 Wörter), Vokabel-Übung mit Handschrift (Input Tools), Kontrast-Drill mit 2-Set-Tastatur, Story-Reader mit Wort-Popup, Onboarding (7 Schritte), Klausur starten/abgeben mit Tab-Sperre. v1-Ordner unverändert.
+
+**Eigene Stichproben (Claude):** Silben-Assembler, Ausspracheregeln (29/30 korrekt, 맛없다 nachgebessert), Morphologie (48 Formen inkl. ㅅ/ㅎ-Unregelmäßige nachgebessert), Partikeln, Geschichten-Koreanisch, Fehler-Sätze, Satz-Schablonen (semantisch nachgeschärft).
+
+**Wer hat was gemacht:** agy Orchestrator Neon (App-Shell, Canvas/ExerciseShell, Morphologie, Wörterbuch, Vokabeltraining, Geschichten-Reader, Grammatik-Labor, Sprechen-Studio-Fallback), agy Gemini 4 Neon Medium (Tastatur, Hangul-Werkstatt, Kurs-Pfad/Dashboard, Onboarding/Labor, Klausur-Fallback, Schablonen-Nachbesserung), agy Gemini 4 Hydrogen High (Starter-Pakete, Hygiene, Hangul-Daten, 18 Geschichten, Szenarien/Module/Fehler-Sätze), Claude Haiku (Living Docs), Claude Opus (Planung, Prüfung, Integration, Code-Splitting, Vollbild-Fix ExerciseShell). Claude Sonnet über agy brach mit 429 „Third-party quota reached“ ab (Reset ca. 90 h).
+
+**Offene Punkte / für dich:**
+1. GitHub-Remote anlegen + pushen.
+2. Firestore-Regeln veröffentlichen (`ENTWICKLER_UID` ersetzen), sonst v3-Sync/Key-Sync „permission denied“.
+3. Mit deinem Gemini-Key testen: Live-Calls, Aussprache-Coach (Mikrofon), KI-Geschichten-Generator, KI-Klausurbewertung, Datei-Scanner.
+4. Echtes v1-Backup importieren (Phase 9.1) und auf iPad mit Stift testen (Phase 9.2).
+5. Dubletten-Hinweis nach Starter-Import ist laut (12 Gruppen ähnlicher Bedeutungen wie 먹다/드시다) – evtl. Starter-Wörter untereinander ausnehmen.
+6. Muttersprachliche Stichprobe der generierten Inhalte (Geschichten, Fehler-Sätze, Schablonen) wäre sinnvoll.
+7. Schnelltest-Gold-Regel (SPEC 6.2 vs. 3.4: zählen reine Antipp-Antworten?) bestätigen.
+
+**Nächster Schritt:** gemeinsam Remote + Firebase einrichten, dann Phase 9.1/9.2 mit echten Daten und Geräten.
 
 ## Statusbericht Nachtlauf 04.12.2026 (für morgen früh)
 

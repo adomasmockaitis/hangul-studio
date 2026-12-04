@@ -3,33 +3,61 @@
 ## Stack
 React 19 · TypeScript 7 (strict) · Vite 8 · Tailwind CSS 4 · Vitest 5 · `ts-fsrs` · `firebase` (lazy geladen) · `tesseract.js` · `pdfjs-dist` · `lucide-react`.
 
-## Dateistruktur (Stand Phase 1)
+## Dateistruktur (Stand 04.12.2026, Phasen 0–8 umgesetzt)
 ```
 index.html, public/            Einstieg, PWA-Manifest, Icon, Datenschutz
-firestore.rules                Sicherheitsregeln (v1 + chunksV3, meta/v3, secrets/gemini)
-src/main.tsx, App.tsx          React-Root, Platzhalter-Shell (5-Tab-Shell folgt in Phase 2)
+firestore.rules                Sicherheitsregeln (v1-Kern, chunksV3, meta/v3, secrets/gemini)
+src/main.tsx, App.tsx          React-Root, 5-Tab-Shell, Routing, Onboarding-Weiche, Vollbild-Übungsebene
+src/account.tsx, store.tsx     Konto-Kontext (Anmeldung, Sync-Status) und Daten-Kontext (Wörter, Lernstände)
 src/types.ts                   Datenmodell v2 + v3-Erweiterungen
-src/lib/
-  storage.ts                   IndexedDB-KV (DB „hangul-studio“, v1-Schlüssel unverändert)
-  clock.ts                     hybride logische Uhr für den Abgleich
-  fsrs.ts, srs.ts, level.ts    FSRS-Planung, Stufe, Protokolle
-  conjWeak.ts, folders.ts, selection.ts   Beugungs-Schwächen, Ordner, Wortauswahl
-  merge.ts                     SyncPayload v2|v3, Merge aller Felder, LOCAL_ONLY_SETTINGS
-  mergeV3.ts                   Merge/Sanitize der v3-Blöcke, harter Satz-Cooldown
-  legacy/particleState.ts      v1-Partikel-Trainer-Stand (nur Kompatibilität)
-  remoteSync.ts                Abgleich lokal ↔ Konto (laden → mergen → hochladen)
-  accountLayout.ts             Aufteilung Kern (v1-kompatibel) / v3-Erweiterung für Firestore
-  firebase.ts                  Auth, Konto-Speicher, Opt-in-API-Key, Audio-Remote, Konto löschen
-  backup.ts                    JSON-Export (v3) / Import (v1-Backup, Sync-Datei, v3)
-  aiModels.ts                  verifizierte Modellketten je Profil, ausgeschlossene Modelle
-  aiRouter.ts                  selbstheilender Router (Circuit Breaker, Header-Auth, Live-Check, Ephemeral Tokens)
-  audio/geminiAudio.ts         WAV-/L16-PCM-Dekodierung der Gemini-Audioantworten
-  audio/ttsText.ts             reine TTS-Texthelfer (Langsam-Modus, Wiederholungs-/Abschneide-Erkennung)
-  audio/liveTts.ts             Live-API-Sitzung (nur Ephemeral Token in der URL)
-  audio/clips.ts, codec.ts, audioSync.ts, voice.ts   Clip-Cache, Opus-Kompression, Konto-Abgleich, Stimmen-Warteschlange
-  speech.ts, sounds.ts         Vorlesen (Gemini/Systemstimme), Klangeffekte
-docs/                          Living Docs, SPEC-v3, V1-AUDIT
+src/data/                      Kuratierte Inhalte (statisch, versioniert)
+  a1StarterPacks.ts           A1-Starter-Pakete (Teil 1 und 2)
+  curriculumModules.ts        Kurs-Module 0–9 (Wochen 1–14)
+  errorSpotting.ts            66 Fehler-Sätze für „Finde den Fehler!“
+  scenarios.ts                Szenarien für Szenario-Calls (A1.1, A1.2, A2)
+  stories/                    18 Geschichten (level1–3), Typen, Schema-Validierung
+src/components/                Gemeinsame Bausteine
+  ui.tsx                      Design-System (Karten, Buttons, Sheets, Felder)
+  ExerciseShell.tsx           No-Scroll-Übungsrahmen (Kopf, Canvas, Action-Dock)
+  HangulCanvas.tsx, StrokeOrder.tsx, CanvasRail.tsx   Handschrift-Canvas und Strichfolge
+  HangulKeyboard.tsx          Virtuelle Tastatur DE/EN (2-Set)
+  WordCard.tsx, WordPopover.tsx, DuplicateGroups.tsx, UploadScanner.tsx, ScanHost.tsx   Wörterbuch-Karten, Popover, Scanner
+  dictionary/                 FolderTree, HygienePanel, PdfExportSheet, StarterPackDialog
+  onboarding/                 7 Schritte (Welcome, Account, Setup, Level, AiVoice, Practice, Ready)
+  Onboarding.tsx, Toasts.tsx, AiStatusPill.tsx, ExerciseShellDemo.tsx
+src/views/                     Seiten (lazy geladen, siehe Code-Splitting)
+  Today.tsx                   Tab „Heute“
+  Learn.tsx                   Tab „Lernen“ (Bereiche Kurs, Frei, Klausur)
+  Stories.tsx, Speaking.tsx, Words.tsx, SettingsView.tsx, Lab.tsx
+  course/                     CoursePath, ModuleDetail, QuickTest
+  practice/                   PracticeHub, VocabLearn, Quiz, Dictation, PracticeInput, FolderFilter, AudioControls
+  hangul/                     HangulWorkshop, LettersView, SyllableBuilderView, BatchimView, JamoWriteExercise, MinimalPairDrillView, SoundChangeDrillView
+  grammar/                    GrammarLab, ConjugationTrainer, ContrastDrill, ErrorSpotting, GrammarInput
+  stories/                    StoryHub, StoryReader, StoryLibrary, StoryGenerator
+  speaking/                   PronunciationCoach, ScenarioLibrary, CallScreen, CallDebrief, MicButton, Waveform, useHoldTap
+  exam/                       ExamCenter, ExamWidget
+src/lib/                       Logik ohne UI
+  grammar/                    morphology (Beugung), particles (Partikel), templateEngine + templates (Satz-Schablonen), lexicon, drills, diagnosis (3-Schritte-Diagnose), worksheetPdf
+  hangul/                     curriculum, drills, progress, soundChanges
+  vocab/                      session (3-Stufen-Abruf), contextSentence, confusables (Verwechslungs-Paare)
+  stories/                    aiGenerator, library, vocab, romanize, readerAudio
+  speaking/                   coach (Aussprache-Auswertung), liveClient + pttClient (Transport), mic, player, session, items, wordLookup, types, emitter
+  exam/                       types, pool, generate, grade, profiles, storage
+  audio/                      geminiAudio, ttsText, liveTts, clips, codec, audioSync, voice
+  legacy/particleState.ts     v1-Partikel-Trainer-Stand (nur Kompatibilität)
+  Kern: storage, clock, fsrs, srs, level, conjWeak, folders, selection, curriculum, dailyWorkout, onboarding, activeTest
+  Sync & Konto: merge, mergeV3, remoteSync, accountLayout, firebase, backup
+  KI: aiModels, aiRouter
+  Eingabe & Schrift: hangul, dubeolsik, strokes, syllableLayout, ink, inputTools, handwritingCheck, palmGuard
+  Wörterbuch: dictHygiene, dictionaryPdf, importer, ocr, scanAi, scanDuplicates
+  Sonstiges: speech, sounds, route, useLandscape, german
+docs/                          Living Docs, SPEC-v3, V1-AUDIT, IMPLEMENTATION-PLAN, MIGRATION-GO-LIVE
 ```
+
+## Code-Splitting (Phase 9.3)
+- `App.tsx` lädt Tab-Seiten (`Today`, `Learn`, `Stories`, `Speaking`, `Words`, `SettingsView`), `Lab` und `Onboarding` per `React.lazy`.
+- `views/Learn.tsx` lädt `PracticeHub`, `HangulWorkshop`, `GrammarLab`, `CoursePath` und `ExamCenter` per `React.lazy`.
+- Ergebnis: Haupt-Bundle von 1,46 MB auf 336 KB. Die Bereiche werden erst beim ersten Öffnen geladen.
 
 ## Datenmodell v2 → v3
 - **Unverändert aus v2 (v1-App):** `words`, `folders`, `activity`, `reviewLog`, `conjLog`, `particles`, `settings`, `settingsUpdatedAt`, `deleted`, `deletedFolders`.
