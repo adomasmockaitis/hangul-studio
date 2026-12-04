@@ -40,6 +40,8 @@ export interface SlotSpec {
   category: SemanticCategory
   trait?: string
   distinctFrom?: readonly string[]
+  /** Optional: schränkt place_action-Orte über die Ort×Tätigkeit-Verträglichkeitstabelle ein */
+  activity?: string
 }
 
 export interface TemplateBlank {
@@ -82,6 +84,20 @@ export interface SentenceTemplate {
 
 const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s)
 const nom = (e: LexEntry) => e.deNom ?? e.de
+const indef = (e: LexEntry): string => {
+  if (e.deIndef) return e.deIndef
+  const n = nom(e)
+  if (/^(der|das)\s+/i.test(n)) return `ein ${n.slice(4)}`
+  if (/^die\s+/i.test(n)) return `eine ${n.slice(4)}`
+  return n
+}
+const negIndef = (e: LexEntry): string => {
+  const form = indef(e)
+  if (/^ein\s+/i.test(form)) return `kein ${form.slice(4)}`
+  if (/^eine\s+/i.test(form)) return `keine ${form.slice(5)}`
+  if (/^die\s+/i.test(nom(e))) return `keine ${form}`
+  return `kein ${form}`
+}
 const acc = (e: LexEntry) => e.deAcc ?? e.de
 const dat = (e: LexEntry) => e.deDat ?? e.de
 const loc = (e: LexEntry) => e.deLoc ?? `in ${e.de}`
@@ -262,7 +278,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
       return {
         ko: `${thisW} ${cop.full}.`,
         koMasked: `${thisW} ${cop.masked}.`,
-        de: `Das hier ist ${nom(o)}.`,
+        de: `Das ist ${indef(o)}.`,
         blanks: [cop.blank],
         verbs: ['이다'],
         explanation: `이것은 steht als Thema; ${o.ko} nimmt ${cop.blank.answer}.`,
@@ -284,7 +300,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
       return {
         ko: `${thatW} ${cop.full}.`,
         koMasked: `${thatW} ${cop.masked}.`,
-        de: `Das da ist ${nom(d)}.`,
+        de: `Das da ist ${indef(d)}.`,
         blanks: [cop.blank],
         verbs: ['이다'],
         explanation: `${d.ko} ${hasBatchim(d.ko) ? 'mit 받침 -> 이에요' : 'ohne 받침 -> 예요'}.`,
@@ -351,7 +367,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
       return {
         ko: `${subj} ${cop.full}.`,
         koMasked: `${subj} ${cop.masked}.`,
-        de: `Das hier ist ${nom(b)}.`,
+        de: `Das ist ${indef(b)}.`,
         blanks: [cop.blank],
         verbs: ['이다'],
         explanation: `이것은 ${cop.full} (Kopula nach Auslaut).`,
@@ -426,7 +442,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
       return {
         ko: `가: ${qSubj} ${qCop}? 나: 아니요, ${negN} ${negV}. ${posCop.full}.`,
         koMasked: `가: ${qSubj} ${qCop}? 나: 아니요, ${negN} ${negV}. ${posCop.masked}.`,
-        de: `A: Ist das ${nom(a)}? B: Nein, das ist nicht ${nom(a)}. Es ist ${nom(b)}.`,
+        de: `A: Ist das ${indef(a)}? B: Nein, das ist ${negIndef(a)}. Es ist ${indef(b)}.`,
         blanks: [posCop.blank],
         verbs: ['이다', '아니다'],
         explanation: `Auf die Verneinung mit 아니에요 folgt die richtige Aussage mit ${posCop.blank.answer}.`,
@@ -447,7 +463,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
       return {
         ko,
         koMasked: '(___)',
-        de: `Das hier ist ${nom(c)}.`,
+        de: `Das ist ${indef(c)}.`,
         deHint: `이것 + ${c.ko} + 이다`,
         blanks: [{ noun: '', particle: '이에요/예요', answer: ko, contextKind: 'copula', verbLemma: '이다' }],
         verbs: ['이다'],
@@ -1033,7 +1049,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     targetKey: '에서',
     slots: [
       { key: 'p', category: 'person' },
-      { key: 'pl', category: 'place_action' },
+      { key: 'pl', category: 'place_action', activity: '읽다' },
       { key: 'b', category: 'book', trait: 'read' },
     ],
     verbs: ['읽다'],
@@ -1063,7 +1079,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     targetKey: '에서',
     slots: [
       { key: 'p', category: 'person' },
-      { key: 'pl', category: 'place_action' },
+      { key: 'pl', category: 'place_action', activity: '먹다' },
       { key: 'f', category: 'food' },
     ],
     verbs: ['먹다'],
@@ -1093,7 +1109,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     targetKey: '에서',
     slots: [
       { key: 'p', category: 'person' },
-      { key: 'pl', category: 'place_action' },
+      { key: 'pl', category: 'place_action', activity: '공부하다' },
     ],
     verbs: ['공부하다'],
     render: ({ slots }) => {
@@ -1228,7 +1244,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     format: 'pair',
     targetKey: '에서',
     slots: [
-      { key: 'pl', category: 'place_action' },
+      { key: 'pl', category: 'place_action', activity: '보다' },
       { key: 'm', category: 'media', trait: 'watch' },
     ],
     verbs: ['가다', '보다'],
@@ -1278,7 +1294,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     topic: 'particles',
     format: 'translate',
     targetKey: '에서',
-    slots: [{ key: 'pl', category: 'place_action' }],
+    slots: [{ key: 'pl', category: 'place_action', activity: '일하다' }],
     verbs: ['일하다'],
     render: ({ slots }) => {
       const pl = slots.pl
@@ -1305,7 +1321,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     format: 'gap',
     targetKey: '에게/한테',
     slots: [
-      { key: 'p', category: 'person' },
+      { key: 'p', category: 'person', trait: 'close' },
       { key: 'b', category: 'book', trait: 'write' },
     ],
     verbs: ['보내다'],
@@ -1337,7 +1353,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     format: 'gap',
     targetKey: '에게/한테',
     slots: [
-      { key: 'p', category: 'person' },
+      { key: 'p', category: 'person', trait: 'close' },
       { key: 'f', category: 'food' },
     ],
     verbs: ['주다'],
@@ -1615,7 +1631,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     format: 'translate',
     targetKey: '에게/한테',
     slots: [
-      { key: 'p', category: 'person' },
+      { key: 'p', category: 'person', trait: 'close' },
       { key: 'b', category: 'book', trait: 'write' },
     ],
     verbs: ['보내다'],
@@ -1709,8 +1725,8 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     format: 'gap',
     targetKey: '과/와',
     slots: [
-      { key: 'p', category: 'person' },
-      { key: 'pl', category: 'place_action' },
+      { key: 'p', category: 'person', trait: 'close' },
+      { key: 'pl', category: 'place_action', activity: '공부하다' },
     ],
     verbs: ['공부하다'],
     render: ({ slots }) => {
@@ -1890,9 +1906,9 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
       const vEat = conjInf('먹다')
       const g = gapAttach(f.ko, '만', { contextKind: 'exclusion', verbLemma: '먹다', verbForm: vEat })
       return {
-        ko: `시간이 ${vNo}. ${g.full} 하나 ${vEat}.`,
-        koMasked: `시간이 ${vNo}. ${g.masked} 하나 ${vEat}.`,
-        de: `Ich habe keine Zeit. Ich esse nur einmal ${acc(f)}.`,
+        ko: `시간이 ${vNo}. 그냥 ${g.full} ${vEat}.`,
+        koMasked: `시간이 ${vNo}. 그냥 ${g.masked} ${vEat}.`,
+        de: `Ich habe keine Zeit. Ich esse einfach nur ${acc(f)}.`,
         blanks: [g.blank],
         verbs: ['없다', '먹다'],
         explanation: `Zeitmangel begründet eine Einschränkung -> 만 („nur“).`,
@@ -1906,8 +1922,8 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     format: 'pair',
     targetKey: '은/는',
     slots: [
-      { key: 'm1', category: 'media', trait: 'listen' },
-      { key: 'm2', category: 'media', trait: 'listen', distinctFrom: ['m1'] },
+      { key: 'm1', category: 'media', trait: 'music_genre' },
+      { key: 'm2', category: 'media', trait: 'music_genre', distinctFrom: ['m1'] },
     ],
     verbs: ['듣다'],
     render: ({ slots }) => {
@@ -2104,7 +2120,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     topic: 'negation',
     format: 'gap',
     targetKey: '못',
-    slots: [{ key: 'p', category: 'person' }],
+    slots: [{ key: 'p', category: 'person', trait: 'close' }],
     verbs: ['만나다'],
     render: ({ slots }) => {
       const p = slots.p
@@ -2537,7 +2553,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     topic: 'formal',
     format: 'gap',
     targetKey: 'formal',
-    slots: [{ key: 'pl', category: 'place_action' }],
+    slots: [{ key: 'pl', category: 'place_action', activity: '공부하다' }],
     verbs: ['공부하다'],
     render: ({ slots }) => {
       const pl = slots.pl
@@ -2894,7 +2910,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     topic: 'past',
     format: 'gap',
     targetKey: 'past',
-    slots: [{ key: 'pl', category: 'place_action' }],
+    slots: [{ key: 'pl', category: 'place_action', activity: '공부하다' }],
     verbs: ['공부하다'],
     render: ({ slots }) => {
       const pl = slots.pl
@@ -2975,16 +2991,16 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     render: ({ slots }) => {
       const d1 = slots.d1
       const d2 = slots.d2
-      const s1 = attachDetailed(d1.ko, '은/는').form
+      const obj1 = attachDetailed(d1.ko, '을/를').form
       const g2 = gapAttach(d2.ko, '보다', { contextKind: 'comparison', verbLemma: '좋아하다' })
       const v = conjInf('좋아하다')
       return {
-        ko: `${s1} ${g2.full} 더 ${v}.`,
-        koMasked: `${s1} ${g2.masked} 더 ${v}.`,
-        de: `${cap(acc(d1))} mag ich lieber als ${acc(d2)}.`,
+        ko: `저는 ${g2.full} ${obj1} 더 ${v}.`,
+        koMasked: `저는 ${g2.masked} ${obj1} 더 ${v}.`,
+        de: `Ich mag ${acc(d1)} lieber als ${acc(d2)}.`,
         blanks: [g2.blank],
         verbs: ['좋아하다'],
-        explanation: `Beim Vergleich steht 보다 („als“) hinter dem Vergleichspunkt (${g2.full}).`,
+        explanation: `Beim Vergleich steht 보다 („als“) hinter dem Vergleichsobjekt (${g2.full}), das Hauptobjekt steht mit 을/를 (${obj1}).`,
       }
     },
   },
@@ -3237,7 +3253,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     targetKey: 'question',
     slots: [
       { key: 'tb', category: 'time_bare', trait: 'present' },
-      { key: 'p', category: 'person' },
+      { key: 'p', category: 'person', trait: 'close' },
     ],
     verbs: ['만나다'],
     render: ({ slots }) => {
@@ -3326,7 +3342,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     topic: 'questions',
     format: 'dialogue',
     targetKey: 'question',
-    slots: [{ key: 'm', category: 'media', trait: 'listen' }],
+    slots: [{ key: 'm', category: 'media', trait: 'music_genre' }],
     verbs: ['좋아하다'],
     render: ({ slots }) => {
       const m = slots.m
@@ -3398,7 +3414,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     targetKey: '을/를',
     slots: [
       { key: 'd', category: 'drink' },
-      { key: 'pl', category: 'place_action' },
+      { key: 'pl', category: 'place_action', activity: '마시다' },
     ],
     verbs: ['마시다'],
     render: ({ slots }) => {
@@ -3425,7 +3441,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     targetKey: '을/를',
     slots: [
       { key: 'f', category: 'food' },
-      { key: 'pl', category: 'place_action' },
+      { key: 'pl', category: 'place_action', activity: '먹다' },
     ],
     verbs: ['먹다'],
     render: ({ slots }) => {
@@ -3505,7 +3521,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     targetKey: '에서',
     slots: [
       { key: 'p', category: 'person' },
-      { key: 'pl', category: 'place_action' },
+      { key: 'pl', category: 'place_action', activity: '마시다' },
       { key: 'd', category: 'drink' },
     ],
     verbs: ['마시다'],
@@ -3535,7 +3551,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     targetKey: '∅',
     slots: [
       { key: 'tb', category: 'time_bare', trait: 'present' },
-      { key: 'p', category: 'person' },
+      { key: 'p', category: 'person', trait: 'close' },
     ],
     verbs: ['만나다'],
     render: ({ slots }) => {
@@ -3562,7 +3578,7 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
     targetKey: '에게/한테',
     slots: [
       { key: 'p1', category: 'person' },
-      { key: 'p2', category: 'person', distinctFrom: ['p1'] },
+      { key: 'p2', category: 'person', trait: 'close', distinctFrom: ['p1'] },
     ],
     verbs: ['가다'],
     render: ({ slots }) => {
@@ -3718,6 +3734,60 @@ export const TEMPLATES: readonly SentenceTemplate[] = [
         blanks: [g2.blank],
         verbs: ['춥다'],
         explanation: `Vergleich zwischen zwei Ländern mit 보다 (${g2.full}).`,
+      }
+    },
+  },
+  {
+    id: 'tpl-b-action-05',
+    set: 'B',
+    topic: 'particles',
+    format: 'gap',
+    targetKey: '에서',
+    slots: [
+      { key: 'p', category: 'person' },
+      { key: 'pl', category: 'place_action', activity: '운동하다' },
+    ],
+    verbs: ['운동하다'],
+    render: ({ slots }) => {
+      const p = slots.p
+      const pl = slots.pl
+      const subj = attachDetailed(p.ko, '이/가').form
+      const v = conjInf('운동하다')
+      const g = gapAttach(pl.ko, '에서', { contextKind: 'place_action', verbLemma: '운동하다', verbForm: v })
+      return {
+        ko: `${subj} ${g.full} ${v}.`,
+        koMasked: `${subj} ${g.masked} ${v}.`,
+        de: `${cap(nom(p))} macht ${loc(pl)} Sport.`,
+        blanks: [g.blank],
+        verbs: ['운동하다'],
+        explanation: `운동하다 (Sport machen) ist eine Aktivität am Ort -> 에서.`,
+      }
+    },
+  },
+  {
+    id: 'tpl-b-action-06',
+    set: 'B',
+    topic: 'particles',
+    format: 'gap',
+    targetKey: '에서',
+    slots: [
+      { key: 'p', category: 'person' },
+      { key: 'pl', category: 'place_action', activity: '쇼핑하다' },
+    ],
+    verbs: ['쇼핑하다'],
+    render: ({ slots }) => {
+      const p = slots.p
+      const pl = slots.pl
+      const subj = attachDetailed(p.ko, '은/는').form
+      const v = conjInf('쇼핑하다')
+      const g = gapAttach(pl.ko, '에서', { contextKind: 'place_action', verbLemma: '쇼핑하다', verbForm: v })
+      return {
+        ko: `${subj} ${g.full} ${v}.`,
+        koMasked: `${subj} ${g.masked} ${v}.`,
+        de: `${cap(nom(p))} geht ${loc(pl)} einkaufen.`,
+        blanks: [g.blank],
+        verbs: ['쇼핑하다'],
+        explanation: `쇼핑하다 (einkaufen) ist eine aktive Handlung am Ort -> 에서.`,
       }
     },
   },

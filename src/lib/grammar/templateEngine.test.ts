@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Folder, SentenceHistory, WordItem } from '../../types'
 import { SENTENCE_COOLDOWN_MS } from '../../types'
-import { buildLexicon, classifyUserWord } from './lexicon'
+import { buildLexicon, classifyUserWord, isPlaceCompatibleWithActivity, PLACE_ACTIVITY_COMPAT } from './lexicon'
 import { IRREGULAR_LEXICON } from './morphology'
 import { attachDetailed, type Particle } from './particles'
 import { generateTasks, recordSentenceOutcome, stableTaskId } from './templateEngine'
@@ -257,5 +257,61 @@ describe('templates & templateEngine – Umfang, Korrektheit und Cooldown', () =
     })
     expect(tasks.some((t) => t.ko.includes('자몽주스') || t.ko.includes('만화책'))).toBe(true)
     expect(tasks.some((t) => t.ko.includes('에스프레소'))).toBe(false)
+  })
+
+  it('prüft Ort×Tätigkeit-Verträglichkeit und semantische Nachbesserungen über 300 erzeugte Sätze', () => {
+    const lexicon = buildLexicon()
+    const tasks = generateTasks({ count: 300, seed: 20260707, lexicon })
+    expect(tasks).toHaveLength(300)
+
+    let checkedPlaceActivityPairs = 0
+
+    for (const task of tasks) {
+      const placeSlots = task.slots.filter((s) => s.categories.includes('place_action'))
+      const activityVerbs = task.verbs.filter((v) => v in PLACE_ACTIVITY_COMPAT)
+
+      for (const pl of placeSlots) {
+        for (const verb of activityVerbs) {
+          checkedPlaceActivityPairs++
+          expect(
+            isPlaceCompatibleWithActivity(pl.ko, verb),
+            `Unverträglich: ${pl.ko} × ${verb} in "${task.ko}" (${task.templateId})`,
+          ).toBe(true)
+        }
+      }
+
+      // Kein "만 하나 먹어요" bei Essen ohne Zähleinheit
+      expect(task.ko).not.toMatch(/만 하나 먹어요/)
+
+      // 보다-Vergleich mit 좋아하다: "저는 B보다 A을/를 더 좋아해요."
+      if (task.templateId === 'tpl-g-comp-01') {
+        expect(task.ko).toMatch(/^저는 .+보다 .+[을를] 더 좋아해요\.$/)
+      }
+
+      // 무슨 음악을 좋아해요? muss Musikart als Antwort liefern
+      if (task.templateId === 'tpl-g-q-museun-01') {
+        const mediaSlot = task.slots.find((s) => s.key === 'm')
+        expect(mediaSlot).toBeDefined()
+        const entry = lexicon.byKo.get(mediaSlot!.ko)
+        expect(entry?.traits).toContain('music_genre')
+        expect(['음악', '노래']).not.toContain(mediaSlot!.ko)
+      }
+
+      // Empfänger bei 에게 + 주다/보내다 nur Familie/Freund (keine Berufsrollen)
+      if (task.templateId === 'tpl-c-ege-01' || task.templateId === 'tpl-c-ege-02' || task.templateId === 'tpl-c-tr-01') {
+        const recSlot = task.slots.find((s) => s.key === 'p')
+        expect(recSlot).toBeDefined()
+        const entry = lexicon.byKo.get(recSlot!.ko)
+        expect(entry?.traits).toContain('close')
+        expect(['회사원', '의사', '대학생']).not.toContain(recSlot!.ko)
+      }
+
+      // Passender unbestimmter Artikel bei 이것은 ...이에요 (Bücher)
+      if (task.templateId === 'tpl-ida-06') {
+        expect(task.de).toMatch(/^Das ist eine? /)
+      }
+    }
+
+    expect(checkedPlaceActivityPairs).toBeGreaterThan(20)
   })
 })

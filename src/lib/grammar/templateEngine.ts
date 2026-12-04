@@ -4,7 +4,14 @@
  */
 import { isOnCooldown, mergeSentenceHistory } from '../mergeV3'
 import { SENTENCE_COOLDOWN_MS, SENTENCE_HISTORY_MAX, type Folder, type SentenceHistory, type WordItem } from '../../types'
-import { buildLexicon, type LexEntry, type Lexicon, type SemanticCategory } from './lexicon'
+import {
+  buildLexicon,
+  isPlaceCompatibleWithActivity,
+  PLACE_ACTIVITY_COMPAT,
+  type LexEntry,
+  type Lexicon,
+  type SemanticCategory,
+} from './lexicon'
 import {
   TEMPLATES,
   type GrammarSetId,
@@ -101,6 +108,7 @@ function candidatesForSlot(
   lexicon: Lexicon,
   spec: SlotSpec,
   chosen: Readonly<Record<string, LexEntry>>,
+  tpl?: SentenceTemplate,
 ): LexEntry[] {
   const base = lexicon.byCategory[spec.category] ?? []
   const excluded = new Set<string>()
@@ -110,9 +118,24 @@ function candidatesForSlot(
       if (prev) excluded.add(prev.ko)
     }
   }
+  const requiredActivities: string[] = []
+  if (spec.activity) {
+    requiredActivities.push(spec.activity)
+  } else if (spec.category === 'place_action' && tpl) {
+    for (const verb of tpl.verbs) {
+      if (verb in PLACE_ACTIVITY_COMPAT) {
+        requiredActivities.push(verb)
+      }
+    }
+  }
   return base.filter((entry) => {
     if (excluded.has(entry.ko)) return false
     if (spec.trait && !entry.traits?.includes(spec.trait)) return false
+    if (requiredActivities.length > 0) {
+      for (const act of requiredActivities) {
+        if (!isPlaceCompatibleWithActivity(entry.ko, act)) return false
+      }
+    }
     return true
   })
 }
@@ -167,7 +190,7 @@ function buildTaskFromSlots(tpl: SentenceTemplate, slotMap: Record<string, LexEn
 function sampleRandomTask(tpl: SentenceTemplate, lexicon: Lexicon, rng: () => number): GeneratedTask | null {
   const slotMap: Record<string, LexEntry> = {}
   for (const spec of tpl.slots) {
-    const cands = candidatesForSlot(lexicon, spec, slotMap)
+    const cands = candidatesForSlot(lexicon, spec, slotMap, tpl)
     const picked = pickWeightedEntry(cands, rng)
     if (!picked) return null
     slotMap[spec.key] = picked
@@ -198,7 +221,7 @@ function* enumerateTemplateTasks(
       return
     }
     const spec = specs[idx]
-    const rawCands = candidatesForSlot(lexicon, spec, slotMap)
+    const rawCands = candidatesForSlot(lexicon, spec, slotMap, tpl)
     // Nutzer-Wörter nach vorn sortieren, innerhalb der Gruppen deterministisch mischen
     const userCands = shuffleWith(rawCands.filter((c) => c.source === 'user'), rng)
     const coreCands = shuffleWith(rawCands.filter((c) => c.source === 'core'), rng)
