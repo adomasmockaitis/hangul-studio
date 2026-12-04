@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+.env
+.env.*
+.claude/
+Thumbs.db
+Desktop.ini
+graphify-out/

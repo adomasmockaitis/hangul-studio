@@ -1,0 +1,18 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Apple HIG Calm – Basis-Tokens (Phase 0). Vollständiges Design-System folgt in Phase 2. */
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+  --color-label: #1c1c1e;
+  --color-label-2: rgb(60 60 67 / 0.66);
+  --color-page: #f7f6f2;
+  --color-surface: #ffffff;
+}
+
+.dark {
+  --color-label: #ededf0;
+  --color-label-2: rgb(235 235 245 / 0.6);
+  --color-page: #111214;
+  --color-surface: #1c1d21;
+}
