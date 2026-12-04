@@ -168,6 +168,22 @@ const TENSIFYING_COMPOUND_CODAS = new Set(['ㄵ', 'ㄻ', 'ㄼ', 'ㄽ', 'ㄾ'])
 
 const OBSTRUENT_NEUTRAL_SET = new Set(['ㄱ', 'ㄷ', 'ㅂ'])
 
+/**
+ * Lexikalische Standardaussprache-Ausnahmen (표준 발음법 제15항):
+ * Bei Komposita mit folgendem Vokal-Anlaut eines Inhaltsmorphems (z. B. 맛 + 없다)
+ * wird der Auslaut zunächst neutralisiert (ㅅ → ㄷ) und danach hinübergezogen.
+ */
+const PRONUNCIATION_EXCEPTIONS: Record<string, PronunciationResult> = {
+  맛없다: {
+    result: '마덥따',
+    rules: ['final_neutralization', 'liaison', 'cluster_simplification', 'tensification'],
+  },
+  맛없어요: {
+    result: '마덥써요',
+    rules: ['final_neutralization', 'liaison', 'tensification'],
+  },
+}
+
 function neutralizeCoda(
   coda: string,
   addRule: (r: SoundChangeRule) => void,
@@ -192,6 +208,12 @@ function neutralizeCoda(
 }
 
 function pronounceHangulRun(token: string, addRule: (r: SoundChangeRule) => void): string {
+  const exception = PRONUNCIATION_EXCEPTIONS[token]
+  if (exception) {
+    for (const rule of exception.rules) addRule(rule)
+    return exception.result
+  }
+
   const syls = [...token].map(decodeSyllable)
   if (syls.length === 0) return token
 

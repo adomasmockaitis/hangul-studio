@@ -73,5 +73,17 @@ describe('hangul/soundChanges', () => {
       expect(pronounce('도서관')).toEqual({ result: '도서관', rules: [] })
       expect(pronounce('춤을 추다')).toEqual({ result: '추믈 추다', rules: ['liaison'] })
     })
+
+    it('wendet Standardaussprache-Ausnahmen an (맛없다 → 마덥따)', () => {
+      const res = pronounce('맛없다')
+      expect(res.result).toBe('마덥따')
+      expect(res.rules).toContain('final_neutralization')
+      expect(res.rules).toContain('liaison')
+      expect(res.rules).toContain('tensification')
+
+      const polite = pronounce('맛없어요')
+      expect(polite.result).toBe('마덥써요')
+      expect(polite.rules).toContain('liaison')
+    })
   })
 })

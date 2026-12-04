@@ -32,7 +32,7 @@ const NAV: readonly { id: MainTab; label: string; icon: LucideIcon }[] = [
 ]
 
 export default function App() {
-  const { tab, sub } = useRoute()
+  const { tab, sub, rest } = useRoute()
   const landscapePhone = useLandscapePhone()
   const confirm = useConfirm()
   const activeTest = useCurrentActiveTest()
@@ -194,7 +194,7 @@ export default function App() {
         >
           <div key={`${tab}-${navKey}`} className="page-in">
             {tab === 'heute' && <Today />}
-            {tab === 'lernen' && <Learn section={parseLearnSection(sub)} />}
+            {tab === 'lernen' && <Learn section={parseLearnSection(sub)} rest={rest} />}
             {tab === 'geschichten' && <Stories />}
             {tab === 'sprechen' && <Speaking />}
             {tab === 'woerter' && <Words />}

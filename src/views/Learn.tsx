@@ -1,10 +1,13 @@
-import { ClipboardCheck, Compass, GraduationCap } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { BookA, ChevronRight, ClipboardCheck, Compass, Languages, PenLine } from 'lucide-react'
 import { Badge, Card, EmptyState, PageHeader, SegmentedControl } from '../components/ui'
 import { navigate, type LearnSection } from '../lib/route'
+import { PracticeHub } from './practice/PracticeHub'
+import { HangulWorkshop } from './hangul/HangulWorkshop'
 
-const SECTION_META: Record<
-  LearnSection,
-  { phase: string; title: string; description: string; icon: typeof GraduationCap }
+const PLACEHOLDER: Record<
+  Exclude<LearnSection, 'frei'>,
+  { phase: string; title: string; description: string; icon: typeof Compass }
 > = {
   kurs: {
     phase: 'Kommt in Phase 8',
@@ -12,13 +15,6 @@ const SECTION_META: Record<
     description:
       'Module 0 bis 9 mit Checkpoints, „Ich kann das schon“-Schnelltests, Mastery-Ringen und Boss-Duellen – jederzeit frei begehbar.',
     icon: Compass,
-  },
-  frei: {
-    phase: 'Kommt in Phase 3–5',
-    title: 'Freies Üben',
-    description:
-      'Vokabeln & Diktat (Phase 3), Hangul- & Aussprache-Werkstatt (Phase 4) sowie Kontrast-Grammatik & Beugungs-Trainer (Phase 5).',
-    icon: GraduationCap,
   },
   klausur: {
     phase: 'Kommt in Phase 8',
@@ -29,9 +25,66 @@ const SECTION_META: Record<
   },
 }
 
-export function Learn({ section }: { section: LearnSection }) {
-  const meta = SECTION_META[section]
-  const Icon = meta.icon
+/** Bereiche unter „Freies Üben“ (#/lernen/frei/<bereich>). */
+const FREE_AREAS: { id: string; title: string; description: string; icon: ReactNode }[] = [
+  {
+    id: 'vokabeln',
+    title: 'Vokabeln & Diktat',
+    description: 'Neue Wörter in 3 Stufen lernen, fällige Wiederholungen, Quiz, Diktat und Verwechslungs-Paare.',
+    icon: <BookA size={22} />,
+  },
+  {
+    id: 'hangul',
+    title: 'Hangul- & Aussprache-Werkstatt',
+    description: 'Buchstaben nach Sejong-Gruppen, Silben-Baukasten, 받침, Hör-Kontraste und Ausspracheregeln.',
+    icon: <PenLine size={22} />,
+  },
+]
+
+const backToFree = () => navigate('/lernen/frei')
+
+function FreePractice({ area }: { area: string }) {
+  if (area === 'vokabeln') return <PracticeHub onExit={backToFree} />
+  if (area === 'hangul') return <HangulWorkshop onExit={backToFree} />
+  return (
+    <div className="grid gap-3">
+      {FREE_AREAS.map((a) => (
+        <button
+          key={a.id}
+          type="button"
+          onClick={() => navigate(`/lernen/frei/${a.id}`)}
+          className="flex min-h-11 w-full items-center gap-4 rounded-2xl border border-separator bg-surface p-4 text-left transition hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">{a.icon}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold text-label">{a.title}</span>
+            <span className="mt-0.5 block text-sm text-label-2">{a.description}</span>
+          </span>
+          <ChevronRight size={18} className="shrink-0 text-label-3" />
+        </button>
+      ))}
+      <Card>
+        <EmptyState
+          icon={<Languages size={26} />}
+          badge={<Badge tone="accent">Kommt in Phase 5</Badge>}
+          title="Kontrast-Grammatik & Beugung"
+          description="Kontrast-Drills A–G, „Finde den Fehler!“, Satzpaare, Übersetzung und Beugungs-Trainer."
+        />
+      </Card>
+    </div>
+  )
+}
+
+export function Learn({ section, rest = '' }: { section: LearnSection; rest?: string }) {
+  const area = rest.split('/')[0] ?? ''
+  // Aktive Übungsbereiche bringen ihre eigene Oberfläche mit (inkl. Zurück-Navigation).
+  if (section === 'frei' && area && FREE_AREAS.some((a) => a.id === area)) {
+    return (
+      <div className="mx-auto w-full max-w-4xl">
+        <FreePractice area={area} />
+      </div>
+    )
+  }
 
   return (
     <div className="mx-auto w-full max-w-3xl">
@@ -52,14 +105,21 @@ export function Learn({ section }: { section: LearnSection }) {
           />
         }
       />
-      <Card>
-        <EmptyState
-          icon={<Icon size={26} />}
-          badge={<Badge tone="accent">{meta.phase}</Badge>}
-          title={meta.title}
-          description={meta.description}
-        />
-      </Card>
+      {section === 'frei' ? (
+        <FreePractice area="" />
+      ) : (
+        <Card>
+          <EmptyState
+            icon={(() => {
+              const Icon = PLACEHOLDER[section].icon
+              return <Icon size={26} />
+            })()}
+            badge={<Badge tone="accent">{PLACEHOLDER[section].phase}</Badge>}
+            title={PLACEHOLDER[section].title}
+            description={PLACEHOLDER[section].description}
+          />
+        </Card>
+      )}
     </div>
   )
 }
