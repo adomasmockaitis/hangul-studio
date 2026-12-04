@@ -1,18 +1,286 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant landscape-phone (@media (orientation: landscape) and (max-height: 540px));
 
-/* Apple HIG Calm – Basis-Tokens (Phase 0). Vollständiges Design-System folgt in Phase 2. */
+/*
+ * Apple HIG Calm Design-Tokens (Tailwind CSS 4).
+ * Alle Tokens sind als Tailwind-Klassen (bg-*, text-*, border-*, ring-*) nutzbar.
+ * Dunkelmodus-Werte überschreiben die CSS-Variablen unter `.dark`.
+ */
 @theme {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
-  --color-label: #1c1c1e;
-  --color-label-2: rgb(60 60 67 / 0.66);
+  --font-ko: "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+
+  /* Flächen (Hellmodus: warmes Off-White, matte Karten) */
   --color-page: #f7f6f2;
   --color-surface: #ffffff;
+  --color-surface-2: #efeee9;
+  --color-paper: #fbf7f0;
+
+  /* Text */
+  --color-label: #1c1c1e;
+  --color-label-2: rgb(60 60 67 / 0.68);
+  --color-label-3: rgb(60 60 67 / 0.46);
+  --color-separator: rgb(60 60 67 / 0.14);
+
+  /* Füllungen & Akzente */
+  --color-fill-1: rgb(120 120 128 / 0.2);
+  --color-fill-2: rgb(120 120 128 / 0.15);
+  --color-fill-3: rgb(120 120 128 / 0.1);
+  --color-fill-4: rgb(120 120 128 / 0.06);
+
+  --color-accent: #0071e3;
+  --color-accent-soft: rgb(0 113 227 / 0.12);
+  --color-success: #248a3d;
+  --color-danger: #d70015;
+  --color-warning: #c96a00;
+
+  /* HIG-Schriftgrößen */
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1rem;
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 1.0625rem;
+  --text-base--line-height: 1.4375rem;
+  --text-lg: 1.25rem;
+  --text-lg--line-height: 1.625rem;
+  --text-xl: 1.375rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: 1.75rem;
+  --text-2xl--line-height: 2.125rem;
+  --text-3xl: 2.125rem;
+  --text-3xl--line-height: 2.5rem;
+}
+
+:root {
+  color-scheme: light;
+  --glass-tint: rgb(255 255 255 / 0.72);
+  --glass-edge: rgb(60 60 67 / 0.12);
+  --glass-shadow: 0 10px 30px rgb(0 0 0 / 0.09), 0 1px 3px rgb(0 0 0 / 0.05);
+  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 3px 12px rgb(0 0 0 / 0.03);
+  --tabbar-space: calc(4.25rem + max(0.75rem, env(safe-area-inset-bottom)));
 }
 
 .dark {
-  --color-label: #ededf0;
-  --color-label-2: rgb(235 235 245 / 0.6);
+  color-scheme: dark;
   --color-page: #111214;
   --color-surface: #1c1d21;
+  --color-surface-2: #25272d;
+  --color-paper: #1b1916;
+
+  --color-label: #ededf0;
+  --color-label-2: rgb(235 235 245 / 0.66);
+  --color-label-3: rgb(235 235 245 / 0.44);
+  --color-separator: rgb(235 235 245 / 0.14);
+
+  --color-fill-1: rgb(140 140 150 / 0.34);
+  --color-fill-2: rgb(140 140 150 / 0.26);
+  --color-fill-3: rgb(140 140 150 / 0.18);
+  --color-fill-4: rgb(140 140 150 / 0.12);
+
+  --color-accent: #409cff;
+  --color-accent-soft: rgb(64 156 255 / 0.18);
+  --color-success: #32d74b;
+  --color-danger: #ff453a;
+  --color-warning: #ff9f0a;
+
+  --glass-tint: rgb(28 29 33 / 0.76);
+  --glass-edge: rgb(255 255 255 / 0.12);
+  --glass-shadow: 0 10px 32px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.3);
+  --card-shadow: none;
+}
+
+html, body, #root {
+  height: 100%;
+}
+
+body {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  background: var(--color-page);
+  color: var(--color-label);
+}
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  button, [role="button"], [role="tab"], [role="radio"], [role="switch"], a, select, summary {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  select {
+    color: var(--color-label);
+    background-color: var(--color-surface);
+  }
+
+  select option, select optgroup {
+    background-color: var(--color-surface);
+    color: var(--color-label);
+  }
+}
+
+/* Matte Karten ohne Glas-Effekt */
+@utility card {
+  border-radius: 1.25rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-separator);
+  box-shadow: var(--card-shadow);
+}
+
+/* Dezentes Glas ausschließlich für schwebende Navigationsleisten und Overlays */
+@utility glass {
+  background: var(--glass-tint);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shadow);
+}
+
+/* Mindestens 44 × 44 px Tippfläche (Apple HIG) */
+@utility tap-target {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+}
+
+@utility input {
+  @apply min-h-11 w-full rounded-xl border border-separator bg-surface px-3.5 py-2 text-base text-label outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/25;
+}
+
+@utility ease-spring {
+  transition-timing-function: cubic-bezier(.32, .72, 0, 1);
+}
+
+/* Koreanische Typografie & tabellarische Ziffern */
+.font-ko {
+  font-family: var(--font-ko);
+  word-break: keep-all;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-select, .no-select * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Ruhige Animationen */
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.page-in {
+  animation: page-in .32s cubic-bezier(.22, 1, .36, 1) backwards;
+}
+
+@keyframes push-in {
+  from { opacity: 0; transform: translateX(22px); }
+  to { opacity: 1; transform: none; }
+}
+.push-in {
+  animation: push-in .3s cubic-bezier(.22, 1, .36, 1) backwards;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.fade-in {
+  animation: fade-in .2s ease-out both;
+}
+
+@keyframes fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.fade-out {
+  animation: fade-out .2s ease both;
+}
+
+@keyframes sheet-up {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: none; }
+}
+.sheet-up {
+  animation: sheet-up .28s cubic-bezier(.22, 1, .36, 1) both;
+}
+
+@keyframes sheet-down {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(20px); }
+}
+.sheet-down {
+  animation: sheet-down .2s cubic-bezier(.32, .72, 0, 1) both;
+}
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(-12px) scale(.97); }
+  to { opacity: 1; transform: none; }
+}
+.toast-in {
+  animation: toast-in .32s cubic-bezier(.2, .9, .3, 1.05) both;
+}
+
+@keyframes alert-in {
+  from { opacity: 0; transform: scale(1.06); }
+  to { opacity: 1; transform: none; }
+}
+.alert-in {
+  animation: alert-in .2s ease-out both;
+}
+
+@keyframes tab-bounce {
+  0% { transform: scale(.88); }
+  100% { transform: none; }
+}
+.tab-bounce {
+  animation: tab-bounce .3s cubic-bezier(.32, .72, 0, 1);
+}
+
+/* Barrierefreiheit: Bewegung reduzieren */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.animate-spin),
+  *:not(.animate-spin)::before,
+  *:not(.animate-spin)::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Barrierefreiheit: Transparenz reduzieren → Glas wird solide */
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background: var(--color-surface) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+/* Barrierefreiheit: Kontrast erhöhen */
+@media (prefers-contrast: more) {
+  :root {
+    --color-separator: rgb(28 28 30 / 0.36);
+    --color-label-2: rgb(28 28 30 / 0.85);
+  }
+  .dark {
+    --color-separator: rgb(237 237 240 / 0.38);
+    --color-label-2: rgb(237 237 240 / 0.86);
+  }
+  .card, .glass {
+    border: 1.5px solid var(--color-label-3) !important;
+  }
+  .glass {
+    background: var(--color-surface) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
 }
