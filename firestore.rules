@@ -26,6 +26,37 @@ service cloud.firestore {
           && request.resource.data.data is string
           && request.resource.data.data.size() <= 300000;
       }
+
+      // Additive v3-Lernstände (getrennt von chunks, damit v1 sie nicht überschreibt)
+      match /chunksV3/{chunk} {
+        allow read, delete: if request.auth != null && request.auth.uid == uid;
+        allow create, update: if request.auth != null && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['data'])
+          && request.resource.data.data is string
+          && request.resource.data.data.size() <= 300000;
+      }
+
+      // Metadaten für die v3-Blöcke (nur Dokument 'v3')
+      match /meta/{doc} {
+        allow read, delete: if request.auth != null && request.auth.uid == uid && doc == 'v3';
+        allow create, update: if request.auth != null && request.auth.uid == uid
+          && doc == 'v3'
+          && request.resource.data.keys().hasOnly(['chunks', 'updatedAt', 'bytes'])
+          && request.resource.data.chunks is number
+          && request.resource.data.updatedAt is number
+          && request.resource.data.bytes is number;
+      }
+
+      // Optionaler Gemini-API-Key im Konto (Opt-in, strikt nur für das eigene Konto)
+      match /secrets/{doc} {
+        allow read, delete: if request.auth != null && request.auth.uid == uid && doc == 'gemini';
+        allow create, update: if request.auth != null && request.auth.uid == uid
+          && doc == 'gemini'
+          && request.resource.data.keys().hasOnly(['apiKey', 'updatedAt'])
+          && request.resource.data.apiKey is string
+          && request.resource.data.apiKey.size() <= 200
+          && request.resource.data.updatedAt is number;
+      }
     }
 
     // „App mitverbessern“: nur angemeldet senden, ohne Nutzer-ID, Bild begrenzt; lesen nur der Entwickler

@@ -25,21 +25,21 @@ Nutze Sub-Agents aktiv und pragmatisch im Einklang mit den globalen Nutzerregeln
 - [x] **0.2 v1-Code-Audit (Sub-Agent: `Haiku` oder `agy` `gemini-4-neon-high` Plan-Modus):** Bestandsaufnahme der zu übernehmenden Engine-Module aus v1 (`HangulCanvas`, `strokes.ts`, `syllableLayout.ts`, `fsrs.ts`, `storage.ts`, `firebase.ts`, `merge.ts`, `audio/*`, `UploadScanner`, `activeTest.ts`, `firestore.rules`) und vollständige Liste aller Google-Drive-Altlasten, die gestrichen werden.
 - [x] **0.3 Live-Test der Gemini-Free-API-Modelle:** Über `models.list` (mit Header `x-goog-api-key`) und kleine deterministische Probe-Aufrufe (Text, Vision, Audio/Live, Transcribe, TTS) live prüfen, welche Modelle aktuell erreichbar sind, welche `404`/`503`/`429` werfen und wie die echten API-Slugs lauten. Ergebnis verbindlich in `docs/PROGRESS.md` dokumentieren.
 - [x] **0.4 Basis-Projekt & Living Docs:** `package.json`, `vite.config.ts`, `tsconfig.json`, Tailwind 4, `vitest`, `manifest.webmanifest` und alle Living Docs (`PROGRESS.md`, `ARCHITECTURE.md`, `FEATURES.md`, `CHANGELOG.md`) im neuen Repo anlegen.
-- [ ] **Phase-0-Gate:** `npm run typecheck`, `npm test`, `npm run build` grün + erster Commit.
+- [x] **Phase-0-Gate:** `npm run typecheck`, `npm test`, `npm run build` grün + erster Commit.
 
 ---
 
 ## Phase 1: Fundament, Datenmodell v3, Firebase-Sync & KI-Router
 **Ziel:** Alle Kern-Daten, rückwärtskompatibler Sync (ohne Google Drive), Opt-in API-Key-Sync und selbstheilendes KI-Routing stehen und sind getestet.
 
-- [ ] **1.1 Datenmodell `types.ts` (v2 → v3):** Bestehende v2-Typen (`WordItem`, `Folder`, `Settings`, `ReviewLogEntry`, `ConjLogEntry`, `ParticleState`, `ExamPaper`) sauber übernehmen und additiv erweitern (`CurriculumState`, `HangulProgress`, `StoryProgress`, `SpeakingState`, `SentenceHistory`, `keyboardLayout`, `penOnlyMode`, `syncApiKeyInAccount`). *(Sub-Agent: `agy` `gemini-4-hydrogen-medium` oder `Sonnet`)*
-- [ ] **1.2 Storage & Backup:** `storage.ts` (IndexedDB) übernehmen, Backup-Export/-Import kompatibel zu v1- und v2-JSON-Backups machen.
-- [ ] **1.3 Firebase-Sync ohne Google Drive:** `firebase.ts`, `account.tsx`, `merge.ts`, `remoteSync.ts`, `clock.ts` sauber aus v1 portieren, **alle** Google-Drive-Reste entfernen, Merge-Logik um neue v3-Felder erweitern.
-- [ ] **1.4 Opt-in API-Key-Sync & Firestore Rules:** Speichern/Laden/1-Klick-Löschen des Gemini-API-Keys im geschützten Nutzer-Dokument implementieren; `firestore.rules` strikt prüfen (`request.auth.uid == userId`). *(Sub-Agent: `agy` `gemini-pro-orchestrator-neon` oder `Sonnet`)*
-- [ ] **1.5 Selbstheilender KI-Router (`aiModels.ts` & `aiRouter.ts`):** Fähigkeits-Profile (`fastVision`, `heavyReasoning`, `lightText`, `liveAudio`, `transcribe`, `tts`) mit den in Phase 0.3 verifizierten Slugs, automatischem Circuit Breaker (`429`/`503`/`404`/Timeout-Cooldown), Header-Auth (`x-goog-api-key`) und 1-Klick-Live-Check-Funktion.
-- [ ] **1.6 Audio-Engine übernehmen:** `speech.ts`, `lib/audio/*`, `sounds.ts` an `aiRouter.ts` anbinden (inkl. Live-API-Audio + TTS-Reservekette + Systemstimme).
-- [ ] **1.7 Unit-Tests Phase 1:** Tests für v2→v3-Merge, v1-Backup-Import, Circuit Breaker & Fallback-Ketten. *(Sub-Agent: `agy` `gemini-4-hydrogen-medium`)*
-- [ ] **Phase-1-Gate:** `typecheck`, `test`, `build` grün + Living Docs aktualisiert + Commit.
+- [x] **1.1 Datenmodell `types.ts` (v2 → v3):** Bestehende v2-Typen (`WordItem`, `Folder`, `Settings`, `ReviewLogEntry`, `ConjLogEntry`, `ParticleState`, `ExamPaper`) sauber übernehmen und additiv erweitern (`CurriculumState`, `HangulProgress`, `StoryProgress`, `SpeakingState`, `SentenceHistory`, `keyboardLayout`, `penOnlyMode`, `syncApiKeyInAccount`). *(Sub-Agent: `agy` `gemini-4-hydrogen-medium` oder `Sonnet`)*
+- [x] **1.2 Storage & Backup:** *(storage.ts aus v1; neues `backup.ts` liest v1-, Sync- und v3-Sicherungen)* `storage.ts` (IndexedDB) übernehmen, Backup-Export/-Import kompatibel zu v1- und v2-JSON-Backups machen.
+- [/] **1.3 Firebase-Sync ohne Google Drive:** *(firebase.ts, merge.ts, mergeV3.ts, remoteSync.ts, clock.ts, accountLayout.ts fertig; `account.tsx` folgt mit `store.tsx` in Phase 2 – siehe PROGRESS E9)* `firebase.ts`, `account.tsx`, `merge.ts`, `remoteSync.ts`, `clock.ts` sauber aus v1 portieren, **alle** Google-Drive-Reste entfernen, Merge-Logik um neue v3-Felder erweitern.
+- [x] **1.4 Opt-in API-Key-Sync & Firestore Rules:** *(Regeln in `firestore.rules` vorbereitet – Veröffentlichen in der Firebase-Konsole macht der Nutzer)* Speichern/Laden/1-Klick-Löschen des Gemini-API-Keys im geschützten Nutzer-Dokument implementieren; `firestore.rules` strikt prüfen (`request.auth.uid == userId`). *(Sub-Agent: `agy` `gemini-pro-orchestrator-neon` oder `Sonnet`)*
+- [x] **1.5 Selbstheilender KI-Router (`aiModels.ts` & `aiRouter.ts`):** Fähigkeits-Profile (`fastVision`, `heavyReasoning`, `lightText`, `liveAudio`, `transcribe`, `tts`) mit den in Phase 0.3 verifizierten Slugs, automatischem Circuit Breaker (`429`/`503`/`404`/Timeout-Cooldown), Header-Auth (`x-goog-api-key`) und 1-Klick-Live-Check-Funktion.
+- [x] **1.6 Audio-Engine übernehmen:** `speech.ts`, `lib/audio/*`, `sounds.ts` an `aiRouter.ts` anbinden (inkl. Live-API-Audio + TTS-Reservekette + Systemstimme).
+- [x] **1.7 Unit-Tests Phase 1:** Tests für v2→v3-Merge, v1-Backup-Import, Circuit Breaker & Fallback-Ketten. *(Sub-Agent: `agy` `gemini-4-hydrogen-medium`)*
+- [x] **Phase-1-Gate:** `typecheck`, `test`, `build` grün + Living Docs aktualisiert + Commit.
 
 ---
 

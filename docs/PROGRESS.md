@@ -4,9 +4,34 @@ Kompaktes Übergabe-Log. Neueste Einträge oben im Abschnitt „Aktueller Stand�
 
 ## Aktueller Stand
 
-- **Phase:** 0 (Clean-Room-Setup, v1-Audit, Live-Modell-Test) – in Arbeit
-- **Nächster Schritt:** Phase-0-Gate (typecheck/test/build) + erster Commit, danach Phase 1.
-- **Blocker:** keine
+- **Phase:** 0 und 1 abgeschlossen (Gate grün). Nächste Phase: **2** (Design-System, 5-Tab-Shell, No-Scroll-Übungsrahmen, 2-Set-Tastatur).
+- **Blocker:** keine kritischen.
+
+## Statusbericht Nachtlauf 04.12.2026 (für morgen früh)
+
+**Erledigt**
+- Phase 0: lokales Git-Repo (`main`, kein Remote/Push), Basis-Projekt aus v1-Stack, PWA-Manifest, Living Docs, v1-Audit (`docs/V1-AUDIT.md`), **Live-Test aller Gemini-Free-API-Modelle** (Ergebnis unten).
+- Phase 1: v3-Datenmodell, Storage/Backup (v1-kompatibel), Firebase-Sync ohne Drive (v3-Blöcke getrennt in `chunksV3`), Opt-in-API-Key im Konto (`secrets/gemini`), selbstheilender KI-Router mit Circuit Breaker, Audio-Engine auf den Router umgestellt, Tests.
+
+**Qualitäts-Gate (selbst ausgeführt, Phase-1-Stand)**
+- `npm run typecheck`: 0 Fehler · `npm test`: **108/108 grün (14 Dateien)** · `npm run build`: ok.
+- Sicherheits-Grep: kein `key=` in URLs im ganzen `src/`; keine Drive-Reste.
+- v1-Ordner: `git status` vor und nach dem Lauf identisch (nur die schon vorher unversionierten `docs/App-Beschreibung.md`, `graphify-out/`).
+
+**Wer hat was gemacht**
+- Claude (Opus 5.5, Hauptsitzung): Modell-Live-Tests, Basis-Setup, `types.ts`, `merge.ts`/`mergeV3.ts`, `remoteSync.ts`, `aiModels.ts`, `aiRouter.ts` (+18 Tests), `geminiAudio.ts` (+6 Tests), Prüfung aller Subagent-Ergebnisse, Living Docs.
+- agy **Gemini 4 Neon – High**: v1-Code-Audit (Stichproben geprüft: `?key=`-Fundstellen und Zeilen stimmen).
+- agy **Orchestrator Neon**: `accountLayout.ts`, `firebase.ts`, `backup.ts`, `firestore.rules`-Ergänzung, Tests für Layout/Backup/mergeV3. Von mir geprüft: Regel-Diff, Save/Load-Logik, Tests. Gemeldete Lücke (Gleichstände nicht kommutativ) von mir in `mergeV3.ts` behoben + Test.
+- agy **Orchestrator Neon (laut Selbstangabe Gemini 4 Neon – High)**: Audio-Port (`speech.ts`, `sounds.ts`, `audio/*`, neue `ttsText.ts`/`liveTts.ts`). Von mir geprüft: tsc/Tests/Build, kein `key=`, Live-WebSocket nur mit Ephemeral Token, Modellwahl über den Router.
+
+**Offene Punkte / Entscheidungen für dich**
+1. **GitHub-Remote** `hangul-studio-v2` anlegen und pushen (bewusst nicht im Nachtlauf).
+2. **Firestore-Regeln veröffentlichen:** `firestore.rules` enthält neue Regeln für `chunksV3`, `meta/v3`, `secrets/gemini`. Ohne Veröffentlichung in der Firebase-Konsole schlagen v3-Sync und Key-Sync mit „permission denied“ fehl (der v1-kompatible Kern funktioniert weiter). Platzhalter `ENTWICKLER_UID` wie in v1 ersetzen.
+3. `account.tsx` + `store.tsx` (React-Kontexte) werden in Phase 2 mit der Shell portiert (E9). Beim Key-Wechsel muss die UI `aiRouter.setApiKey()` und `resetLiveSession()` (voice.ts) aufrufen.
+4. Browser-Pfade (IndexedDB, WebSocket im Browser, speechSynthesis) sind nur in Node-Tests geprüft; ein echter Browser-Test folgt mit der Oberfläche.
+5. Die Modell-Lage war nachts stark überlastet (viele 503). Ein zweiter Live-Check tagsüber (künftig per 1-Klick in den Einstellungen) könnte die Reihenfolge der Ketten noch verfeinern, besonders `gemini-3.8-flash`, `gemini-4-hydrogen` und `gemma-4-31b-it`.
+
+**Nächster Schritt:** Phase 2.1 (Design-Tokens Apple HIG Calm) → 2.2 (5-Tab-Shell inkl. Port von `store.tsx`/`account.tsx`/`activeTest.ts`).
 
 ## Entscheidungen (Nachtlauf 04.12.2026)
 
@@ -16,6 +41,12 @@ Kompaktes Übergabe-Log. Neueste Einträge oben im Abschnitt „Aktueller Stand�
 | E2 | Abhängigkeits-Versionen 1:1 aus v1 übernommen (`package-lock.json` kopiert). | Bewährter, kompatibler Stack (React 19, TS 7, Vite 8, Tailwind 4, Vitest 5); keine Versions-Experimente im Nachtlauf. |
 | E3 | Firebase-Web-Konfiguration bleibt wie in v1 im Code eingebaut (per `VITE_FIREBASE_CONFIG` überschreibbar). | Laut v1 kein Geheimnis (identifiziert nur das Projekt), dasselbe Firebase-Projekt soll weitergenutzt werden. `.env*` ist gitignored. |
 | E4 | Live-API im Browser über **Ephemeral Tokens** (`v1alpha/auth_tokens`, REST mit Header `x-goog-api-key`) statt `?key=` in der WebSocket-URL. | Browser-WebSockets können keine Header setzen; ein Key in der URL widerspräche SPEC 6.2. Live getestet: funktioniert (siehe unten). |
+
+| E5 | v3-Blöcke (`curriculum`, `hangul`, `stories`, `speaking`, `sentenceHistory`) liegen im Konto in einer **eigenen Sammlung** `users/{uid}/chunksV3` (+ `meta/v3`), der v1-kompatible Kern weiter in `users/{uid}/chunks`. | v1 ist noch live und überschreibt `chunks` mit seinem eigenen Stand – unbekannte Felder würden dabei still verloren gehen. So können v1 und v2 bis zum Go-Live parallel dasselbe Konto nutzen. |
+| E6 | Der Gemini-API-Key wird **nie** über den Sync-Stand oder in Backups übertragen (`LOCAL_ONLY_SETTINGS` + `stripLocalSettings`), sondern nur per Opt-in im Dokument `users/{uid}/secrets/gemini`. | SPEC 2.3 (Opt-in-Key-Sync) + Sicherheit; v1 konnte den Key optional im Sync-Stand mitnehmen – aus alten Ständen wird er beim Laden entfernt. |
+| E7 | IndexedDB-Name `hangul-studio` und die v1-Schlüssel (`hangul-studio:words` …) bleiben unverändert. | Beim Go-Live läuft v2 auf derselben Domain → lokale Daten von „Nur auf diesem Gerät“-Nutzern werden ohne Migration weitergenutzt. Neue v2-Gerätewerte nutzen das Präfix `hangul-studio-v2:`. |
+| E8 | Der v1-Partikel-Trainer-Zustand (`particles`) wird als Legacy-Block (`src/lib/legacy/particleState.ts`) unverändert gelesen, gemergt und gespeichert, ohne die alte Partikel-Engine zu übernehmen. | Rückwärtskompatibilität ohne Altlasten; das Grammatik-Labor (Phase 5) ersetzt den Trainer. |
+| E9 | `store.tsx` (React-Datenkontext) und `account.tsx` (Konto-UI-Kontext) werden erst in Phase 2 zusammen mit der App-Shell portiert. | Beide sind eng an UI/Komponenten gekoppelt (Toasts, Onboarding, Drive-Sync-Kontext); in Phase 1 entstehen die testbaren, UI-freien Kernmodule. |
 
 ## Live-Test Gemini Free API (Phase 0.3) – 04.12.2026, ca. 02:30–03:00 Uhr MEZ
 
@@ -100,4 +131,4 @@ Methode: `models.list` + je 1 kleine Probe-Anfrage pro Modell (Node 26 `fetch`/`
 
 ## Verlauf
 
-- **04.12.2026 (Nachtlauf):** Phase 0 gestartet: Git-Init, Live-Modell-Test, Basis-Projekt.
+- **04.12.2026 (Nachtlauf):** Phase 0 (Commit `3819bd8`, Audit `deea5d0`) und Phase 1 abgeschlossen.
