@@ -1,12 +1,15 @@
-import type { ReactNode } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import { BookA, ChevronRight, Languages, PenLine } from 'lucide-react'
 import { PageHeader, SegmentedControl } from '../components/ui'
 import { navigate, type LearnSection } from '../lib/route'
-import { PracticeHub } from './practice/PracticeHub'
-import { HangulWorkshop } from './hangul/HangulWorkshop'
-import { GrammarLab } from './grammar/GrammarLab'
-import { CoursePath } from './course/CoursePath'
-import { ExamCenter } from './exam/ExamCenter'
+
+const PracticeHub = lazy(() => import('./practice/PracticeHub').then((m) => ({ default: m.PracticeHub })))
+const HangulWorkshop = lazy(() => import('./hangul/HangulWorkshop').then((m) => ({ default: m.HangulWorkshop })))
+const GrammarLab = lazy(() => import('./grammar/GrammarLab').then((m) => ({ default: m.GrammarLab })))
+const CoursePath = lazy(() => import('./course/CoursePath').then((m) => ({ default: m.CoursePath })))
+const ExamCenter = lazy(() => import('./exam/ExamCenter').then((m) => ({ default: m.ExamCenter })))
+
+const Loading = () => <div className="py-16 text-center text-sm text-label-2">Lädt …</div>
 
 /** Bereiche unter „Freies Üben“ (#/lernen/frei/<bereich>). */
 const FREE_AREAS: { id: string; title: string; description: string; icon: ReactNode }[] = [
@@ -63,7 +66,9 @@ export function Learn({ section, rest = '' }: { section: LearnSection; rest?: st
   if (section === 'frei' && area && FREE_AREAS.some((a) => a.id === area)) {
     return (
       <div className="mx-auto w-full max-w-4xl">
-        <FreePractice area={area} />
+        <Suspense fallback={<Loading />}>
+          <FreePractice area={area} />
+        </Suspense>
       </div>
     )
   }
@@ -87,6 +92,7 @@ export function Learn({ section, rest = '' }: { section: LearnSection; rest?: st
           />
         }
       />
+      <Suspense fallback={<Loading />}>
       {section === 'frei' ? (
         <FreePractice area="" />
       ) : section === 'kurs' ? (
@@ -94,6 +100,7 @@ export function Learn({ section, rest = '' }: { section: LearnSection; rest?: st
       ) : (
         <ExamCenter />
       )}
+      </Suspense>
     </div>
   )
 }

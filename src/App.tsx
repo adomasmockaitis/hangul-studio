@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import {
   BookMarked,
   BookOpen,
@@ -15,14 +15,7 @@ import { getActiveTest, isTabLockedByTest, useCurrentActiveTest } from './lib/ac
 import { navigate, parseLearnSection, useRoute, type MainTab, type Tab } from './lib/route'
 import { playSound } from './lib/sounds'
 import { useLandscapePhone } from './lib/useLandscape'
-import { Lab } from './views/Lab'
-import { Learn } from './views/Learn'
-import { Onboarding, shouldShowOnboarding } from './components/Onboarding'
-import { SettingsView } from './views/SettingsView'
-import { Speaking } from './views/Speaking'
-import { Stories } from './views/Stories'
-import { Today } from './views/Today'
-import { Words } from './views/Words'
+import { shouldShowOnboarding } from './lib/onboarding'
 
 const NAV: readonly { id: MainTab; label: string; icon: LucideIcon }[] = [
   { id: 'heute', label: 'Heute', icon: House },
@@ -31,6 +24,15 @@ const NAV: readonly { id: MainTab; label: string; icon: LucideIcon }[] = [
   { id: 'sprechen', label: 'Sprechen', icon: Mic },
   { id: 'woerter', label: 'Wörter', icon: BookMarked },
 ]
+
+const Today = lazy(() => import('./views/Today').then((m) => ({ default: m.Today })))
+const Onboarding = lazy(() => import('./components/Onboarding').then((m) => ({ default: m.Onboarding })))
+const Lab = lazy(() => import('./views/Lab').then((m) => ({ default: m.Lab })))
+const Learn = lazy(() => import('./views/Learn').then((m) => ({ default: m.Learn })))
+const SettingsView = lazy(() => import('./views/SettingsView').then((m) => ({ default: m.SettingsView })))
+const Speaking = lazy(() => import('./views/Speaking').then((m) => ({ default: m.Speaking })))
+const Stories = lazy(() => import('./views/Stories').then((m) => ({ default: m.Stories })))
+const Words = lazy(() => import('./views/Words').then((m) => ({ default: m.Words })))
 
 export default function App() {
   const { tab, sub, rest } = useRoute()
@@ -83,7 +85,12 @@ export default function App() {
     navigate(target === 'lernen' ? '/lernen/kurs' : `/${target}`)
   }
 
-  if (showOnboarding) return <Onboarding onDone={() => setShowOnboarding(false)} />
+  if (showOnboarding)
+    return (
+      <Suspense fallback={null}>
+        <Onboarding onDone={() => setShowOnboarding(false)} />
+      </Suspense>
+    )
 
   return (
     <div className="flex h-full bg-page text-label">
@@ -196,6 +203,7 @@ export default function App() {
           id="main"
           className="min-w-0 flex-1 overflow-y-auto px-4 pb-[calc(var(--tabbar-space)+1.25rem)] pt-3 sm:px-8 md:pb-10 md:pt-8 landscape-phone:pb-4 landscape-phone:pt-3 landscape-phone:pr-[max(0.75rem,env(safe-area-inset-right))]"
         >
+          <Suspense fallback={<div className="py-16 text-center text-sm text-label-2">Lädt …</div>}>
           <div key={`${tab}-${navKey}`} className="page-in">
             {tab === 'heute' && <Today />}
             {tab === 'lernen' && <Learn section={parseLearnSection(sub)} rest={rest} />}
@@ -205,6 +213,7 @@ export default function App() {
             {tab === 'einstellungen' && <SettingsView section={sub} />}
             {tab === 'labor' && <Lab />}
           </div>
+          </Suspense>
         </main>
       </div>
 
