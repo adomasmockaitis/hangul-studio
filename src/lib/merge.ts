@@ -205,7 +205,8 @@ export function fingerprint(p: SyncPayload): string {
     t: p.settingsUpdatedAt,
     f: [...(p.folders ?? [])].sort((a, b) => a.id.localeCompare(b.id)),
     fd: sortKeys(p.deletedFolders ?? {}),
-    pa: p.particles ? particleFingerprint(p.particles) : null,
+    // stabil sortiert: verschachtelte Schlüssel (lessons, stats) kommen nach Merge/Laden in anderer Reihenfolge an
+    pa: p.particles ? stableStringify(particleFingerprint(p.particles)) : null,
     rl: p.reviewLog ? [p.reviewLog.length, p.reviewLog[p.reviewLog.length - 1]?.t ?? 0, p.reviewLog.reduce((n, e) => n + e.g, 0)] : null,
     cl: p.conjLog ? [p.conjLog.length, p.conjLog[p.conjLog.length - 1]?.t ?? 0, p.conjLog.filter((e) => e.ok).length] : null,
     v3: V3_KEYS.map((k) => (p[k] ? stableStringify(p[k]) : null)),
