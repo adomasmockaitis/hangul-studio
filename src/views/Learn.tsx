@@ -1,31 +1,12 @@
 import type { ReactNode } from 'react'
-import { BookA, ChevronRight, ClipboardCheck, Compass, Languages, PenLine } from 'lucide-react'
-import { Badge, Card, EmptyState, PageHeader, SegmentedControl } from '../components/ui'
+import { BookA, ChevronRight, Languages, PenLine } from 'lucide-react'
+import { PageHeader, SegmentedControl } from '../components/ui'
 import { navigate, type LearnSection } from '../lib/route'
 import { PracticeHub } from './practice/PracticeHub'
 import { HangulWorkshop } from './hangul/HangulWorkshop'
 import { GrammarLab } from './grammar/GrammarLab'
 import { CoursePath } from './course/CoursePath'
-
-const PLACEHOLDER: Record<
-  Exclude<LearnSection, 'frei'>,
-  { phase: string; title: string; description: string; icon: typeof Compass }
-> = {
-  kurs: {
-    phase: 'Kommt in Phase 8',
-    title: '14-Wochen-A1-Kurs-Pfad',
-    description:
-      'Module 0 bis 9 mit Checkpoints, „Ich kann das schon“-Schnelltests, Mastery-Ringen und Boss-Duellen – jederzeit frei begehbar.',
-    icon: Compass,
-  },
-  klausur: {
-    phase: 'Kommt in Phase 8',
-    title: 'Klausur-Simulation',
-    description:
-      'Zwischenklausur (Woche 1–7), Abschlussklausur (Woche 1–14) und eigene Themen-Auswahl mit Timer und Tab-Sperre.',
-    icon: ClipboardCheck,
-  },
-}
+import { ExamCenter } from './exam/ExamCenter'
 
 /** Bereiche unter „Freies Üben“ (#/lernen/frei/<bereich>). */
 const FREE_AREAS: { id: string; title: string; description: string; icon: ReactNode }[] = [
@@ -111,17 +92,7 @@ export function Learn({ section, rest = '' }: { section: LearnSection; rest?: st
       ) : section === 'kurs' ? (
         <CoursePath />
       ) : (
-        <Card>
-          <EmptyState
-            icon={(() => {
-              const Icon = PLACEHOLDER[section].icon
-              return <Icon size={26} />
-            })()}
-            badge={<Badge tone="accent">{PLACEHOLDER[section].phase}</Badge>}
-            title={PLACEHOLDER[section].title}
-            description={PLACEHOLDER[section].description}
-          />
-        </Card>
+        <ExamCenter />
       )}
     </div>
   )
