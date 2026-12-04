@@ -1,9 +1,19 @@
 import { useMemo } from 'react'
-import { BookMarked, BookOpen, CheckCircle2, ChevronRight, Sparkles, Trash2 } from 'lucide-react'
-import { Badge, Button, Card, EmptyState, IconButton, PageHeader, ProgressBar, useConfirm } from '../../components/ui'
+import { BookMarked, CheckCircle2, ChevronRight, KeyRound, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react'
+import { useToast } from '../../components/Toasts'
+import { Badge, Button, Card, IconButton, PageHeader, ProgressBar, useConfirm } from '../../components/ui'
 import { ALL_STORIES } from '../../data/stories'
 import type { Story } from '../../data/stories/types'
+import { aiRouter } from '../../lib/aiRouter'
+import { activeOnly } from '../../lib/folders'
+import { navigate } from '../../lib/route'
 import { deleteAiStoryFromProgress } from '../../lib/stories/aiGenerator'
+import {
+  pickStoryVocabulary,
+  resolveCurrentModuleId,
+  suggestStoryLevel,
+  useStoryGeneration,
+} from '../../lib/stories/nextStory'
 import { buildKnownWordSet, countUnknownVocab, getValidAiStories, isQuizPassed } from '../../lib/stories/vocab'
 import { MAX_AI_STORIES } from '../../types'
 import { useApp } from '../../store'
@@ -45,11 +55,31 @@ function StoryStatusBadge({ story, stories, knownSet }: { story: Story; stories:
 }
 
 export function StoryHub({ onOpenStory, onOpenLibrary, onOpenGenerator }: StoryHubProps) {
-  const { words, stories, updateStories } = useApp()
+  const { words, folders, curriculum, stories, updateStories, settings } = useApp()
   const confirm = useConfirm()
+  const toast = useToast()
 
   const knownSet = useMemo(() => buildKnownWordSet(words), [words])
   const aiEntries = useMemo(() => getValidAiStories(stories), [stories])
+  const activeWords = useMemo(() => activeOnly(words, folders), [words, folders])
+  const storyWords = useMemo(() => pickStoryVocabulary(words, folders), [words, folders])
+  const suggestedLevel = useMemo(
+    () => suggestStoryLevel(resolveCurrentModuleId(curriculum), activeWords.length),
+    [curriculum, activeWords.length],
+  )
+  const hasApiKey = Boolean(settings.geminiApiKey.trim()) || aiRouter.hasKey()
+
+  const { phase, busy, error, generate, cancel } = useStoryGeneration({
+    updateStories,
+    onCreated: onOpenStory,
+    onError: (err) => {
+      toast.show({
+        kind: 'error',
+        title: 'Geschichte konnte nicht erstellt werden',
+        text: err.message,
+      })
+    },
+  })
 
   const passedCuratedCount = useMemo(
     () => ALL_STORIES.filter((s) => isQuizPassed(stories.completed[s.id])).length,
@@ -59,6 +89,24 @@ export function StoryHub({ onOpenStory, onOpenLibrary, onOpenGenerator }: StoryH
     () => Object.values(stories.completed).filter((c) => isQuizPassed(c)).length,
     [stories.completed],
   )
+
+  const nextStorySubtitle = useMemo(() => {
+    if (activeWords.length > 0) {
+      return `Aus deinen aktiven Wörtern (${activeWords.length}) · Stufe ${suggestedLevel} · ca. 90 % bekannt`
+    }
+    if (storyWords.length > 0) {
+      return `Aus deinen Wörtern (${storyWords.length}) · Stufe ${suggestedLevel} · ca. 90 % bekannt`
+    }
+    return `Aus A1-Grundwörtern · Stufe ${suggestedLevel} · ca. 90 % bekannt`
+  }, [activeWords.length, storyWords.length, suggestedLevel])
+
+  const handleNextStory = () => {
+    if (!hasApiKey || busy) return
+    void generate({
+      words: storyWords,
+      level: suggestedLevel,
+    })
+  }
 
   const handleDeleteAi = async (e: React.MouseEvent, id: string, title: string) => {
     e.stopPropagation()
@@ -78,127 +126,101 @@ export function StoryHub({ onOpenStory, onOpenLibrary, onOpenGenerator }: StoryH
       <PageHeader
         title="Geschichten"
         subtitle="Verständlicher Input mit 100 % anklickbarer Wortzerlegung, Audio und Quiz"
-        below={
-          <div className="flex flex-wrap gap-2.5">
-            <Button variant="primary" onClick={onOpenGenerator}>
-              <Sparkles size={16} /> Neue Geschichte aus meinen Wörtern
-            </Button>
-            <Button variant="secondary" onClick={onOpenLibrary}>
-              <BookMarked size={16} /> Lernbibliothek
-              {totalCompletedCount > 0 && (
-                <Badge tone="accent" className="ml-0.5">
-                  {totalCompletedCount}
-                </Badge>
-              )}
-            </Button>
-          </div>
+        right={
+          <Button variant="secondary" onClick={onOpenLibrary}>
+            <BookMarked size={16} /> Lernbibliothek
+            {totalCompletedCount > 0 && (
+              <Badge tone="accent" className="ml-0.5">
+                {totalCompletedCount}
+              </Badge>
+            )}
+          </Button>
         }
       />
 
-      {/* Gesamtfortschritt */}
-      <Card>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <p className="text-sm font-semibold text-label">Kuratierter A1-Lesepfad</p>
-            <p className="text-xs text-label-2">
-              Bestandenes Quiz (≥ 2/3) schaltet die Vollübersetzung und neue Einträge in der Lernbibliothek frei.
-            </p>
+      {/* Prominente Schnell-Generierung: Nächste Geschichte */}
+      <Card className="space-y-4 border-accent/25">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg font-bold text-label">Nächste Geschichte</h2>
+              <Badge tone="accent">Stufe {suggestedLevel}</Badge>
+            </div>
+            <p className="text-sm text-label-2">{nextStorySubtitle}</p>
           </div>
-          <Badge tone={passedCuratedCount === ALL_STORIES.length ? 'success' : 'accent'}>
-            {passedCuratedCount} / {ALL_STORIES.length} bestanden
-          </Badge>
         </div>
-        <ProgressBar
-          value={passedCuratedCount}
-          max={ALL_STORIES.length}
-          tone={passedCuratedCount === ALL_STORIES.length ? 'success' : 'accent'}
-          label="Geschichten-Fortschritt"
-          className="mt-3"
-        />
+
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            variant="primary"
+            size="lg"
+            loading={busy}
+            disabled={!hasApiKey || busy}
+            onClick={handleNextStory}
+          >
+            <Sparkles size={17} />
+            {phase === 'generating'
+              ? 'Geschichte wird geschrieben…'
+              : phase === 'repairing'
+                ? 'Format wird automatisch korrigiert…'
+                : 'Nächste Geschichte'}
+          </Button>
+
+          {busy && (
+            <Button variant="secondary" size="lg" onClick={cancel}>
+              Abbrechen
+            </Button>
+          )}
+        </div>
+
+        {!hasApiKey && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-warning/35 bg-warning/10 px-3.5 py-2.5">
+            <div className="flex items-center gap-2 text-xs font-medium text-label">
+              <KeyRound size={15} className="shrink-0 text-warning" aria-hidden />
+              <span>Gemini-Key in den Einstellungen nötig</span>
+            </div>
+            <Button variant="plain" size="sm" onClick={() => navigate('/einstellungen/ki')}>
+              Einstellungen öffnen
+            </Button>
+          </div>
+        )}
+
+        {error && (
+          <div className="rounded-2xl border border-danger/35 bg-danger/10 px-3.5 py-2.5 text-xs text-danger">
+            {error.message}
+          </div>
+        )}
+
+        <div className="border-t border-separator pt-3">
+          <a
+            href="#/geschichten/neu"
+            onClick={(e) => {
+              e.preventDefault()
+              onOpenGenerator()
+            }}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-label-2 transition hover:text-accent"
+          >
+            <SlidersHorizontal size={13} aria-hidden />
+            <span>Selbst auswählen (Ordner, Stufe, Thema)</span>
+          </a>
+        </div>
       </Card>
 
-      {/* Kuratierte Stufen 1–3 */}
-      {LEVELS.map(({ level, title, subtitle }) => {
-        const list = ALL_STORIES.filter((s) => s.level === level)
-        return (
-          <section key={level} className="space-y-3">
-            <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
-              <div>
-                <h2 className="text-lg font-bold text-label">{title}</h2>
-                <p className="text-xs text-label-2">{subtitle}</p>
-              </div>
-              <span className="tabular-nums text-xs font-medium text-label-2">
-                {list.filter((s) => isQuizPassed(stories.completed[s.id])).length} / {list.length}
-              </span>
+      {/* Bereits generierte KI-Geschichten */}
+      {aiEntries.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
+            <div>
+              <h2 className="text-lg font-bold text-label">Meine KI-Geschichten</h2>
+              <p className="text-xs text-label-2">
+                Individuelle i+1-Geschichten aus deinem persönlichen Wortschatz
+              </p>
             </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              {list.map((story) => (
-                <button
-                  key={story.id}
-                  type="button"
-                  onClick={() => onOpenStory(story.id)}
-                  className="card group flex flex-col justify-between p-4 text-left transition hover:border-accent/40 hover:bg-surface active:scale-[0.99]"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge tone="accent">Woche {story.week}</Badge>
-                        <Badge tone="neutral">{story.topic}</Badge>
-                      </div>
-                      <ChevronRight
-                        size={17}
-                        className="shrink-0 text-label-3 transition group-hover:translate-x-0.5 group-hover:text-accent"
-                        aria-hidden
-                      />
-                    </div>
-                    <h3 className="font-ko mt-2.5 text-lg font-bold leading-snug text-label" lang="ko">
-                      {story.title.ko}
-                    </h3>
-                    <p className="mt-0.5 text-sm text-label-2">{story.title.de}</p>
-                  </div>
-
-                  <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-separator pt-2.5">
-                    <StoryStatusBadge story={story} stories={stories} knownSet={knownSet} />
-                    <span className="tabular-nums text-xs text-label-3">
-                      {story.sentences.length} Sätze
-                    </span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </section>
-        )
-      })}
-
-      {/* Meine KI-Geschichten */}
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
-          <div>
-            <h2 className="text-lg font-bold text-label">Meine KI-Geschichten</h2>
-            <p className="text-xs text-label-2">
-              Individuelle i+1-Geschichten aus deinem persönlichen Wortschatz
-            </p>
+            <Badge tone="neutral">
+              {aiEntries.length} / {MAX_AI_STORIES}
+            </Badge>
           </div>
-          <Badge tone="neutral">
-            {aiEntries.length} / {MAX_AI_STORIES}
-          </Badge>
-        </div>
 
-        {aiEntries.length === 0 ? (
-          <Card>
-            <EmptyState
-              icon={<BookOpen size={24} />}
-              title="Noch keine eigenen KI-Geschichten"
-              description="Wähle einen Ordner aus deinem Wörterbuch und lasse dir eine maßgeschneiderte A1-Geschichte mit ca. 90 % bekannten Wörtern erstellen."
-              action={
-                <Button variant="primary" onClick={onOpenGenerator}>
-                  <Sparkles size={16} /> Erste Geschichte erstellen
-                </Button>
-              }
-            />
-          </Card>
-        ) : (
           <div className="grid gap-3 sm:grid-cols-2">
             {aiEntries.map(({ saved, story }) => (
               <div
@@ -244,7 +266,91 @@ export function StoryHub({ onOpenStory, onOpenLibrary, onOpenGenerator }: StoryH
               </div>
             ))}
           </div>
-        )}
+        </section>
+      )}
+
+      {/* Basis-Geschichten (offline) – Kuratierter A1-Lesepfad */}
+      <section className="space-y-5 pt-2">
+        <div className="px-1">
+          <h2 className="text-xl font-bold text-label">Basis-Geschichten (offline)</h2>
+          <p className="text-xs text-label-2">
+            Kuratierter A1-Lesepfad – funktioniert jederzeit auch ohne KI-Verbindung
+          </p>
+        </div>
+
+        <Card>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-sm font-semibold text-label">Kuratierter A1-Lesepfad</p>
+              <p className="text-xs text-label-2">
+                Bestandenes Quiz (≥ 2/3) schaltet die Vollübersetzung und neue Einträge in der Lernbibliothek frei.
+              </p>
+            </div>
+            <Badge tone={passedCuratedCount === ALL_STORIES.length ? 'success' : 'accent'}>
+              {passedCuratedCount} / {ALL_STORIES.length} bestanden
+            </Badge>
+          </div>
+          <ProgressBar
+            value={passedCuratedCount}
+            max={ALL_STORIES.length}
+            tone={passedCuratedCount === ALL_STORIES.length ? 'success' : 'accent'}
+            label="Geschichten-Fortschritt"
+            className="mt-3"
+          />
+        </Card>
+
+        {LEVELS.map(({ level, title, subtitle }) => {
+          const list = ALL_STORIES.filter((s) => s.level === level)
+          return (
+            <div key={level} className="space-y-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
+                <div>
+                  <h3 className="text-base font-bold text-label">{title}</h3>
+                  <p className="text-xs text-label-2">{subtitle}</p>
+                </div>
+                <span className="tabular-nums text-xs font-medium text-label-2">
+                  {list.filter((s) => isQuizPassed(stories.completed[s.id])).length} / {list.length}
+                </span>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                {list.map((story) => (
+                  <button
+                    key={story.id}
+                    type="button"
+                    onClick={() => onOpenStory(story.id)}
+                    className="card group flex flex-col justify-between p-4 text-left transition hover:border-accent/40 hover:bg-surface active:scale-[0.99]"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge tone="accent">Woche {story.week}</Badge>
+                          <Badge tone="neutral">{story.topic}</Badge>
+                        </div>
+                        <ChevronRight
+                          size={17}
+                          className="shrink-0 text-label-3 transition group-hover:translate-x-0.5 group-hover:text-accent"
+                          aria-hidden
+                        />
+                      </div>
+                      <h4 className="font-ko mt-2.5 text-lg font-bold leading-snug text-label" lang="ko">
+                        {story.title.ko}
+                      </h4>
+                      <p className="mt-0.5 text-sm text-label-2">{story.title.de}</p>
+                    </div>
+
+                    <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-separator pt-2.5">
+                      <StoryStatusBadge story={story} stories={stories} knownSet={knownSet} />
+                      <span className="tabular-nums text-xs text-label-3">
+                        {story.sentences.length} Sätze
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )
+        })}
       </section>
     </div>
   )

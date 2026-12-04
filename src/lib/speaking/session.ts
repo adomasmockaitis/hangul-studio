@@ -4,14 +4,15 @@
  * wird hier nur um aktive Vokabeln und das Tempo ergänzt.
  */
 import { SCENARIOS, buildCustomScenario, type PolitenessLevel, type Scenario } from '../../data/scenarios'
-import type { WordItem } from '../../types'
+import type { Folder, WordItem } from '../../types'
+import { activeOnly } from '../folders'
 import { stamp } from '../clock'
 
 export const ACTIVE_WORDS_PLACEHOLDER = '{{activeWords}}'
-export const MAX_ACTIVE_WORDS = 12
+export const MAX_ACTIVE_WORDS = 60
 
 export const SLOW_SUFFIX =
-  'Tempo request: speak even more slowly than usual, with clear pauses between short phrases, and use only very common A1 words. Never use more than 1-2 short sentences.'
+  'Tempo request: speak noticeably slower than a native speaker would, about half the normal speed, with a clear pause between words groups and after each sentence. Use only very common A1 words. Never use more than 1-2 short sentences.'
 
 /** Ersetzt den Platzhalter {{activeWords}} im Szenario-Prompt. */
 export function fillActiveWords(prompt: string, words: readonly string[]): string {
@@ -33,14 +34,21 @@ export function openingInstruction(scenario: Scenario): string {
   return `The call has just started. Greet the learner now by saying, in your role, something like: "${scenario.openingLine.ko}". Then wait for the learner to answer.`
 }
 
-/** Bis zu MAX_ACTIVE_WORDS koreanische Wörter aus dem Wortschatz (neueste zuerst, nur kurze Einträge). */
-export function pickActiveWords(words: readonly { korean: string; createdAt: number }[]): string[] {
-  return [...words]
+/**
+ * Bis zu MAX_ACTIVE_WORDS koreanische Wörter aus den aktiv gelernten Ordnern („Aktiv lernen“ an;
+ * pausierte Ordner inkl. Unterordner fallen weg), neueste zuerst, nur kurze Einträge, ohne Dubletten.
+ */
+export function pickActiveWords(words: readonly WordLike[], folders: readonly Folder[] = []): string[] {
+  const seen = new Set<string>()
+  return activeOnly([...words], [...folders])
     .filter((w) => w.korean.trim() && w.korean.trim().length <= 8 && !/[A-Za-z]/.test(w.korean))
     .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, MAX_ACTIVE_WORDS)
     .map((w) => w.korean.trim())
+    .filter((k) => !seen.has(k) && (seen.add(k), true))
+    .slice(0, MAX_ACTIVE_WORDS)
 }
+
+type WordLike = { korean: string; createdAt: number; folderId?: string }
 
 // ---------- freie Szenarien ----------
 

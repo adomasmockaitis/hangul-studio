@@ -310,13 +310,25 @@ export async function coachFeedback(
 // ---------- Transkription ----------
 
 export const COACH_TRANSCRIBE_PROMPT =
-  'Transkribiere exakt, was in dieser Aufnahme gesprochen wird, als koreanischen Text in Hangul – genau so, wie es klingt, auch bei Aussprachefehlern. Korrigiere nichts, ergänze nichts, übersetze nichts. Gib nur den Text aus. Ist nichts zu hören: leere Antwort.'
+  'The speaker is a German learner speaking KOREAN (language: ko-KR). Transcribe exactly what is said in this recording as Korean text written in Hangul (한글) – exactly as it sounds, including pronunciation mistakes. Never use Latin letters, romanization or German spelling, even if the pronunciation has a foreign accent: map every sound to the closest Hangul syllable. Do not correct, complete or translate anything. Output only the Hangul text. If nothing is audible: empty answer.'
 
-/** PCM16 (16 kHz) → WAV → Transcribe-Kette. Wirft bei Router-Fehlern. */
+/** Zweiter, strengerer Versuch, falls der erste kein Hangul geliefert hat. */
+export const COACH_TRANSCRIBE_RETRY_PROMPT =
+  `${COACH_TRANSCRIBE_PROMPT}\nYour previous answer contained no Hangul. This is Korean speech. Answer ONLY with Hangul syllables (가-힣) and spaces.`
+
+export const NOT_KOREAN_MESSAGE = 'Das wurde nicht als Koreanisch erkannt. Sprich bitte noch einmal – etwas lauter und deutlicher.'
+
+const cleanTranscript = (s: string) => s.replace(/^["„“'`]+|["“”'`]+$/g, '').trim()
+
+/** PCM16 (16 kHz) → WAV → Transcribe-Kette. Wirft bei Router-Fehlern oder wenn auch nach Nachfrage kein Hangul kommt. */
 export async function transcribeAttempt(pcm16: Int16Array, router: Pick<AiRouter, 'transcribe'> = aiRouter, signal?: AbortSignal): Promise<string> {
   const wav = pcmChunksToWav([pcm16], TARGET_RATE)
-  const r = await router.transcribe({ mimeType: 'audio/wav', base64: bytesToBase64(wav) }, COACH_TRANSCRIBE_PROMPT, { signal, budgetMs: 25_000 })
-  return r.data.replace(/^["„“'`]+|["“”'`]+$/g, '').trim()
+  const audio = { mimeType: 'audio/wav', base64: bytesToBase64(wav) }
+  const first = cleanTranscript((await router.transcribe(audio, COACH_TRANSCRIBE_PROMPT, { signal, budgetMs: 25_000 })).data)
+  if (!first || hasHangul(first)) return first
+  const second = cleanTranscript((await router.transcribe(audio, COACH_TRANSCRIBE_RETRY_PROMPT, { signal, budgetMs: 20_000 })).data)
+  if (!second || hasHangul(second)) return second
+  throw new Error(NOT_KOREAN_MESSAGE)
 }
 
 // ---------- Debriefing ----------

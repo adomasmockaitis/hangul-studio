@@ -1,15 +1,22 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { AlertTriangle, ArrowLeft, FolderOpen, KeyRound, Sparkles } from 'lucide-react'
 import { Badge, Button, Card, PageHeader, SegmentedControl } from '../../components/ui'
-import { countWords, descendantIds, effectiveFolder, sortFolders } from '../../lib/folders'
-import { navigate } from '../../lib/route'
-import { playSound } from '../../lib/sounds'
+import { aiRouter } from '../../lib/aiRouter'
 import {
-  StoryGenerationError,
-  generateAiStory,
-  saveAiStoryToProgress,
-} from '../../lib/stories/aiGenerator'
-import { MAX_AI_STORIES } from '../../types'
+  activeOnly,
+  countWords,
+  descendantIds,
+  effectiveFolder,
+  pausedFolderIds,
+  sortFolders,
+} from '../../lib/folders'
+import { navigate } from '../../lib/route'
+import {
+  resolveCurrentModuleId,
+  suggestStoryLevel,
+  useStoryGeneration,
+} from '../../lib/stories/nextStory'
+import { MAX_AI_STORIES, type Folder, type WordItem } from '../../types'
 import { useApp } from '../../store'
 
 interface StoryGeneratorProps {
@@ -25,19 +32,48 @@ const TOPIC_SUGGESTIONS = [
   'Lieblingsessen & Kochen',
 ] as const
 
-export function StoryGenerator({ onBack, onCreated }: StoryGeneratorProps) {
-  const { words, folders, stories, updateStories, settings } = useApp()
+function initialFolderSelection(words: WordItem[], folders: Folder[]): {
+  useAllWords: boolean
+  selectedFolders: string[]
+  includeUnfoldered: boolean
+} {
+  if (folders.length === 0) {
+    return { useAllWords: true, selectedFolders: [], includeUnfoldered: false }
+  }
+  const paused = pausedFolderIds(folders)
+  const activeFolderIds = folders.filter((f) => !paused.has(f.id)).map((f) => f.id)
+  const folderIdSet = new Set(folders.map((f) => f.id))
+  const hasUnfoldered = words.some((w) => effectiveFolder(w, folderIdSet) === null)
 
-  const [useAllWords, setUseAllWords] = useState(folders.length === 0)
-  const [selectedFolders, setSelectedFolders] = useState<string[]>([])
-  const [includeUnfoldered, setIncludeUnfoldered] = useState(false)
-  const [level, setLevel] = useState<1 | 2 | 3>(1)
+  if (activeFolderIds.length === 0 && !hasUnfoldered) {
+    return { useAllWords: true, selectedFolders: [], includeUnfoldered: false }
+  }
+  return {
+    useAllWords: false,
+    selectedFolders: activeFolderIds,
+    includeUnfoldered: hasUnfoldered,
+  }
+}
+
+export function StoryGenerator({ onBack, onCreated }: StoryGeneratorProps) {
+  const { words, folders, curriculum, stories, updateStories, settings } = useApp()
+
+  const [initialSelection] = useState(() => initialFolderSelection(words, folders))
+  const [useAllWords, setUseAllWords] = useState(initialSelection.useAllWords)
+  const [selectedFolders, setSelectedFolders] = useState<string[]>(initialSelection.selectedFolders)
+  const [includeUnfoldered, setIncludeUnfoldered] = useState(initialSelection.includeUnfoldered)
+  const [level, setLevel] = useState<1 | 2 | 3>(() =>
+    suggestStoryLevel(resolveCurrentModuleId(curriculum), activeOnly(words, folders).length),
+  )
   const [topic, setTopic] = useState('')
-  const [phase, setPhase] = useState<'idle' | 'generating' | 'repairing'>('idle')
-  const [error, setError] = useState<{ message: string; details?: string[] } | null>(null)
-  const abortRef = useRef<AbortController | null>(null)
+
+  const { phase, busy, error, generate, cancel } = useStoryGeneration({
+    updateStories,
+    onCreated,
+  })
 
   const sortedFolders = useMemo(() => sortFolders(folders), [folders])
+  const pausedIds = useMemo(() => pausedFolderIds(folders), [folders])
   const folderCounts = useMemo(() => countWords(folders, words), [folders, words])
   const folderIdSet = useMemo(() => new Set(folders.map((f) => f.id)), [folders])
   const unfolderedCount = useMemo(
@@ -51,8 +87,11 @@ export function StoryGenerator({ onBack, onCreated }: StoryGeneratorProps) {
     }
     const allowedFolders = new Set<string>()
     for (const fid of selectedFolders) {
+      allowedFolders.add(fid)
       for (const desc of descendantIds(folders, fid)) {
-        allowedFolders.add(desc)
+        if (!pausedIds.has(desc)) {
+          allowedFolders.add(desc)
+        }
       }
     }
     return words.filter((w) => {
@@ -60,11 +99,10 @@ export function StoryGenerator({ onBack, onCreated }: StoryGeneratorProps) {
       if (eff === null) return includeUnfoldered
       return allowedFolders.has(eff)
     })
-  }, [useAllWords, selectedFolders, includeUnfoldered, words, folders, folderIdSet])
+  }, [useAllWords, selectedFolders, includeUnfoldered, words, folders, folderIdSet, pausedIds])
 
-  const hasApiKey = !!settings.geminiApiKey.trim()
+  const hasApiKey = Boolean(settings.geminiApiKey.trim()) || aiRouter.hasKey()
   const atLimit = stories.aiStories.length >= MAX_AI_STORIES
-  const busy = phase !== 'idle'
 
   const toggleFolder = (fid: string) => {
     setUseAllWords(false)
@@ -73,51 +111,13 @@ export function StoryGenerator({ onBack, onCreated }: StoryGeneratorProps) {
     )
   }
 
-  const handleGenerate = async () => {
+  const handleGenerate = () => {
     if (busy || !hasApiKey) return
-    setError(null)
-    const ctrl = new AbortController()
-    abortRef.current = ctrl
-
-    try {
-      const result = await generateAiStory(
-        {
-          words: selectedWords,
-          level,
-          topic: topic.trim() || undefined,
-        },
-        {
-          signal: ctrl.signal,
-          onPhase: (p) => setPhase(p),
-        },
-      )
-
-      updateStories((prev) => saveAiStoryToProgress(prev, result.story))
-      playSound('complete')
-      setPhase('idle')
-      onCreated(result.story.id)
-    } catch (e) {
-      if (ctrl.signal.aborted) {
-        setPhase('idle')
-        return
-      }
-      playSound('error')
-      setPhase('idle')
-      if (e instanceof StoryGenerationError) {
-        setError({ message: e.message, details: e.details })
-      } else {
-        setError({
-          message: e instanceof Error ? e.message : 'Unbekannter Fehler bei der Generierung.',
-        })
-      }
-    } finally {
-      abortRef.current = null
-    }
-  }
-
-  const handleCancel = () => {
-    abortRef.current?.abort()
-    setPhase('idle')
+    void generate({
+      words: selectedWords,
+      level,
+      topic: topic.trim() || undefined,
+    })
   }
 
   return (
@@ -172,7 +172,7 @@ export function StoryGenerator({ onBack, onCreated }: StoryGeneratorProps) {
           <div>
             <h2 className="text-base font-bold text-label">1. Wortschatz-Quelle</h2>
             <p className="text-xs text-label-2">
-              Wähle einen oder mehrere Ordner (oder deinen gesamten Wortschatz).
+              Standardmäßig sind deine aktiven Ordner vorausgewählt.
             </p>
           </div>
           <Badge tone="accent">{selectedWords.length} Wörter gewählt</Badge>
@@ -313,7 +313,7 @@ export function StoryGenerator({ onBack, onCreated }: StoryGeneratorProps) {
           size="lg"
           loading={busy}
           disabled={!hasApiKey || busy}
-          onClick={() => void handleGenerate()}
+          onClick={handleGenerate}
           className="flex-1 sm:flex-initial"
         >
           <Sparkles size={17} />
@@ -325,7 +325,7 @@ export function StoryGenerator({ onBack, onCreated }: StoryGeneratorProps) {
         </Button>
 
         {busy && (
-          <Button variant="secondary" size="lg" onClick={handleCancel}>
+          <Button variant="secondary" size="lg" onClick={cancel}>
             Abbrechen
           </Button>
         )}

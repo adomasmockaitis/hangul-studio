@@ -54,13 +54,14 @@ function stateLabel(state: CallState, mode: CallMode, muted: boolean, pttRecordi
 }
 
 export function CallScreen({ scenario, onBack }: { scenario: Scenario; onBack: () => void }) {
-  const { words, settings, updateSpeaking } = useApp()
+  const { words, folders, settings, updateSpeaking } = useApp()
   const hasKey = !!settings.geminiApiKey
 
   const [stage, setStage] = useState<Stage>('ready')
   const [preferredMode, setPreferredMode] = useState<CallMode>('live')
   const [activeMode, setActiveMode] = useState<CallMode>('live')
-  const [slow, setSlow] = useState(false)
+  // Langsam ist Standard: Live-Stimmen sprechen sonst für A1 zu schnell
+  const [slow, setSlow] = useState(true)
   const [muted, setMuted] = useState(false)
   const [callState, setCallState] = useState<CallState>('idle')
   const [level, setLevel] = useState<LevelEvent>({ user: 0, model: 0 })
@@ -93,7 +94,7 @@ export function CallScreen({ scenario, onBack }: { scenario: Scenario; onBack: (
   const tipAbortRef = useRef<AbortController | null>(null)
   const subtitleEndRef = useRef<HTMLDivElement | null>(null)
 
-  const activeWords = useMemo(() => pickActiveWords(words), [words])
+  const activeWords = useMemo(() => pickActiveWords(words, folders), [words, folders])
   const lookupDictionary = useMemo(
     () => [
       ...words.map((w) => ({ korean: w.korean, german: w.german })),

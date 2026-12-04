@@ -257,3 +257,35 @@ describe('Tipps', () => {
     expect(curatedHint([], 0)).toBeNull()
   })
 })
+
+describe('transcribeAttempt – nur Hangul', async () => {
+  const { transcribeAttempt, NOT_KOREAN_MESSAGE } = await import('./coach')
+  const pcm = new Int16Array(1600)
+  const routerWith = (...answers: string[]) => {
+    const transcribe = vi.fn(async () => ({ data: answers.shift() ?? '' }))
+    return { router: { transcribe } as never, transcribe }
+  }
+
+  it('nimmt Hangul direkt', async () => {
+    const { router, transcribe } = routerWith('안녕하세요')
+    expect(await transcribeAttempt(pcm, router)).toBe('안녕하세요')
+    expect(transcribe).toHaveBeenCalledTimes(1)
+  })
+
+  it('fragt bei Lateinschrift einmal nach', async () => {
+    const { router, transcribe } = routerWith('annyeong haseyo', '안녕하세요')
+    expect(await transcribeAttempt(pcm, router)).toBe('안녕하세요')
+    expect(transcribe).toHaveBeenCalledTimes(2)
+  })
+
+  it('meldet „nicht als Koreanisch erkannt“, wenn auch die Nachfrage kein Hangul liefert', async () => {
+    const { router } = routerWith('Annjong', 'an jong ha se jo')
+    await expect(transcribeAttempt(pcm, router)).rejects.toThrow(NOT_KOREAN_MESSAGE)
+  })
+
+  it('lässt leere Antworten (Stille) durch', async () => {
+    const { router, transcribe } = routerWith('')
+    expect(await transcribeAttempt(pcm, router)).toBe('')
+    expect(transcribe).toHaveBeenCalledTimes(1)
+  })
+})

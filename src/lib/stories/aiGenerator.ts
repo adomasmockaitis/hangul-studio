@@ -189,7 +189,7 @@ export function buildStoryPrompt(input: GenerateStoryInput): { system: string; u
     `Erstelle eine kurze koreanische i+1-Lerngeschichte für ${hint.range}.`,
     topicLine,
     `Grammatik-Fokus passend zum Niveau: ${hint.grammar}.`,
-    `Verwende ca. 90 % bekannte Wörter aus der folgenden Liste des Nutzers und führe gezielt 3–5 neue Wörter ein (diese in "vocab" aufnehmen):`,
+    `Verwende fast ausschließlich die folgenden gelieferten Wörter des Nutzers (ca. 90 % bekannte Wörter) plus elementare Grundwörter (Partikeln, 이다, 있다/없다, 하다) und führe gezielt 3–5 neue Wörter ein:`,
     wordList,
     '',
     'Strukturvorgaben (zwingend einhalten):',
@@ -197,7 +197,7 @@ export function buildStoryPrompt(input: GenerateStoryInput): { system: string; u
     '- "sentences": 6 bis 8 natürliche koreanische Sätze mit deutscher Übersetzung ("de") und vollständiger Token-Liste ("tokens").',
     '- Jeder Token hat "surface", "lemma", "de", "pos" (z. B. Nomen, Verb, Adjektiv, Pronomen, Adverb, Konjunktion, Ausdruck) und mindestens ein Element in "parts" ({ "text": "...", "gloss": "..." }).',
     '- "grammar": 2 bis 3 relevante Grammatikregeln mit eindeutiger "id" (z. B. "g-1"), "title", "formula", "explanation" und GENAU 2 Beispielsätzen ("examples"). Verweise in Tokens ("grammarIds") nur auf IDs, die auch in "grammar" definiert sind.',
-    '- "vocab": die 3–5 neuen (oder wichtigsten) Wörter aus der Geschichte mit "ko", "de", "pos", "lemma".',
+    '- "vocab": genau die 3–5 neu eingeführten Wörter aus der Geschichte (im Vokabel-Feld als neu markiert) mit "ko", "de", "pos", "lemma".',
     '- "quiz": GENAU 3 Verständnisfragen auf Deutsch mit je 3 Antwortoptionen ("options"), gültigem "answerIndex" (0..2) und kurzem erklärendem "feedback".',
     '- "translation": vollständige flüssige deutsche Übersetzung der gesamten Geschichte.',
   ].join('\n')

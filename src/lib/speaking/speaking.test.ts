@@ -3,7 +3,7 @@ import { Downsampler, concatPcm, floatToPcm16, rmsLevel } from './mic'
 import { LiveClient, LiveUnavailableError, buildSetupMessage, closeReason, parseServerMessage } from './liveClient'
 import { PttClient, buildPttContents, estimateSpeechMs, parsePttReply } from './pttClient'
 import { RULE_EXAMPLES, minimalPairGroups, ruleGroups, sentenceItems } from './items'
-import { buildCallInstruction, createCustomScenario, fillActiveWords, findScenario, formatDuration, makeSpeakingWordItem, pickActiveWords, tokenizeSubtitle } from './session'
+import { buildCallInstruction, createCustomScenario, fillActiveWords, findScenario, formatDuration, makeSpeakingWordItem, MAX_ACTIVE_WORDS, pickActiveWords, tokenizeSubtitle } from './session'
 import { upsertTurn, type TranscriptEvent } from './types'
 import { parseLookup } from './wordLookup'
 import { AiAuthError } from '../aiRouter'
@@ -416,11 +416,27 @@ describe('session', () => {
     expect(buildCallInstruction(s, { slow: true }).length).toBeGreaterThan(buildCallInstruction(s).length)
   })
 
-  it('pickActiveWords: neueste, max. 12, nur koreanisch', () => {
-    const words = Array.from({ length: 20 }, (_, i) => ({ korean: `단어${i}`, createdAt: i }))
-    const picked = pickActiveWords([...words, { korean: 'abc', createdAt: 99 }])
-    expect(picked).toHaveLength(12)
-    expect(picked[0]).toBe('단어19')
+  it('pickActiveWords: neueste, max. MAX_ACTIVE_WORDS, nur koreanisch, ohne Dubletten', () => {
+    const words = Array.from({ length: 80 }, (_, i) => ({ korean: `단어${i}`, createdAt: i }))
+    const picked = pickActiveWords([...words, { korean: 'abc', createdAt: 99 }, { korean: '단어79', createdAt: 0 }])
+    expect(picked).toHaveLength(MAX_ACTIVE_WORDS)
+    expect(picked[0]).toBe('단어79')
+    expect(new Set(picked).size).toBe(picked.length)
+  })
+
+  it('pickActiveWords: nur Wörter aus aktiv gelernten Ordnern', () => {
+    const folders = [
+      { id: 'a', name: 'Aktiv', parentId: null, createdAt: 0, updatedAt: 0 },
+      { id: 'p', name: 'Pausiert', parentId: null, paused: true, createdAt: 0, updatedAt: 0 },
+      { id: 'pc', name: 'Unterordner', parentId: 'p', createdAt: 0, updatedAt: 0 },
+    ]
+    const words = [
+      { korean: '커피', createdAt: 1, folderId: 'a' },
+      { korean: '학교', createdAt: 2, folderId: 'p' },
+      { korean: '병원', createdAt: 3, folderId: 'pc' },
+      { korean: '물', createdAt: 4 },
+    ]
+    expect(pickActiveWords(words, folders).sort()).toEqual(['물', '커피'].sort())
   })
 
   it('freie Szenarien sind über ihre ID wieder auffindbar', () => {
