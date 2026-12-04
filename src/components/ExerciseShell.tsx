@@ -271,7 +271,7 @@ export function ExerciseShell({
   const dockLeftInLandscape = handedness !== 'left'
 
   return (
-    <div className={`flex h-dvh w-full flex-col overflow-hidden bg-page text-label ${className}`}>
+    <div className={`fixed inset-0 z-[45] flex h-dvh w-full flex-col overflow-hidden bg-page text-label ${className}`}>
       {/* Zone 1: Fixierter, kompakter Kopf */}
       <header className="shrink-0 border-b border-separator bg-surface px-3 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] sm:px-4">
         <div className="flex items-center gap-2">

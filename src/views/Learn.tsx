@@ -4,6 +4,8 @@ import { Badge, Card, EmptyState, PageHeader, SegmentedControl } from '../compon
 import { navigate, type LearnSection } from '../lib/route'
 import { PracticeHub } from './practice/PracticeHub'
 import { HangulWorkshop } from './hangul/HangulWorkshop'
+import { GrammarLab } from './grammar/GrammarLab'
+import { CoursePath } from './course/CoursePath'
 
 const PLACEHOLDER: Record<
   Exclude<LearnSection, 'frei'>,
@@ -34,6 +36,12 @@ const FREE_AREAS: { id: string; title: string; description: string; icon: ReactN
     icon: <BookA size={22} />,
   },
   {
+    id: 'grammatik',
+    title: 'Kontrast-Grammatik & Beugung',
+    description: 'Kontrast-Drills A–G, „Finde den Fehler!“, Satzpaare, Übersetzung, Beugungs-Trainer und Übungsblatt-PDF.',
+    icon: <Languages size={22} />,
+  },
+  {
     id: 'hangul',
     title: 'Hangul- & Aussprache-Werkstatt',
     description: 'Buchstaben nach Sejong-Gruppen, Silben-Baukasten, 받침, Hör-Kontraste und Ausspracheregeln.',
@@ -46,6 +54,7 @@ const backToFree = () => navigate('/lernen/frei')
 function FreePractice({ area }: { area: string }) {
   if (area === 'vokabeln') return <PracticeHub onExit={backToFree} />
   if (area === 'hangul') return <HangulWorkshop onExit={backToFree} />
+  if (area === 'grammatik') return <GrammarLab onExit={backToFree} />
   return (
     <div className="grid gap-3">
       {FREE_AREAS.map((a) => (
@@ -63,14 +72,6 @@ function FreePractice({ area }: { area: string }) {
           <ChevronRight size={18} className="shrink-0 text-label-3" />
         </button>
       ))}
-      <Card>
-        <EmptyState
-          icon={<Languages size={26} />}
-          badge={<Badge tone="accent">Kommt in Phase 5</Badge>}
-          title="Kontrast-Grammatik & Beugung"
-          description="Kontrast-Drills A–G, „Finde den Fehler!“, Satzpaare, Übersetzung und Beugungs-Trainer."
-        />
-      </Card>
     </div>
   )
 }
@@ -107,6 +108,8 @@ export function Learn({ section, rest = '' }: { section: LearnSection; rest?: st
       />
       {section === 'frei' ? (
         <FreePractice area="" />
+      ) : section === 'kurs' ? (
+        <CoursePath />
       ) : (
         <Card>
           <EmptyState

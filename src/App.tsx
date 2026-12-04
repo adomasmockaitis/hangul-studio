@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import {
   BookMarked,
   BookOpen,
-  FlaskConical,
   GraduationCap,
   House,
   Lock,
@@ -11,12 +10,14 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { AiStatusPill } from './components/AiStatusPill'
-import { Badge, Card, EmptyState, IconButton, PageHeader, useConfirm } from './components/ui'
+import { IconButton, useConfirm } from './components/ui'
 import { getActiveTest, isTabLockedByTest, useCurrentActiveTest } from './lib/activeTest'
 import { navigate, parseLearnSection, useRoute, type MainTab, type Tab } from './lib/route'
 import { playSound } from './lib/sounds'
 import { useLandscapePhone } from './lib/useLandscape'
+import { Lab } from './views/Lab'
 import { Learn } from './views/Learn'
+import { Onboarding, shouldShowOnboarding } from './components/Onboarding'
 import { SettingsView } from './views/SettingsView'
 import { Speaking } from './views/Speaking'
 import { Stories } from './views/Stories'
@@ -37,6 +38,7 @@ export default function App() {
   const confirm = useConfirm()
   const activeTest = useCurrentActiveTest()
   const [navKey, setNavKey] = useState(0)
+  const [showOnboarding, setShowOnboarding] = useState(shouldShowOnboarding)
 
   const onLockedTab = isTabLockedByTest(tab, activeTest)
   useEffect(() => {
@@ -80,6 +82,8 @@ export default function App() {
     }
     navigate(target === 'lernen' ? '/lernen/kurs' : `/${target}`)
   }
+
+  if (showOnboarding) return <Onboarding onDone={() => setShowOnboarding(false)} />
 
   return (
     <div className="flex h-full bg-page text-label">
@@ -199,19 +203,7 @@ export default function App() {
             {tab === 'sprechen' && <Speaking />}
             {tab === 'woerter' && <Words />}
             {tab === 'einstellungen' && <SettingsView section={sub} />}
-            {tab === 'labor' && (
-              <div className="mx-auto w-full max-w-3xl">
-                <PageHeader title="Test- & Modell-Labor" subtitle="Versteckte Diagnose-Ansicht" />
-                <Card>
-                  <EmptyState
-                    icon={<FlaskConical size={26} />}
-                    badge={<Badge tone="accent">Kommt in Phase 8</Badge>}
-                    title="Modell-Labor"
-                    description="Für Live-Prüfungen der Gemini-Modelle nutze bis dahin den 1-Klick-Modell-Check unter Einstellungen → KI & Modelle."
-                  />
-                </Card>
-              </div>
-            )}
+            {tab === 'labor' && <Lab />}
           </div>
         </main>
       </div>
