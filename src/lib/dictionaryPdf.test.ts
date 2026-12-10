@@ -110,4 +110,29 @@ describe('buildDictionaryPrintHtml', () => {
     expect(deKo).toContain('<thead><tr><th>Deutsch</th><th>Koreanisch</th></tr></thead>')
     expect(deKo).toContain('<tr><td class="de">Apfel</td><td class="ko" lang="ko">사과</td></tr>')
   })
+
+  it('sortiert Ordner natürlich („Lektion 2“ vor „Lektion 10“) und behandelt leere Auswahl sauber', () => {
+    const folders = [f('f10', 'Lektion 10'), f('f2', 'Lektion 2')]
+    const words = [w('1', '물', 'Wasser', 'f10'), w('2', '밥', 'Reis', 'f2')]
+
+    const html = buildDictionaryPrintHtml({
+      words,
+      folders,
+      selectedFolderIds: ['f10', 'f2'],
+      includeNoFolder: false,
+      order: 'ko-de',
+      date: fixedDate,
+    })
+    expect(html.indexOf('<h2>Lektion 2</h2>')).toBeLessThan(html.indexOf('<h2>Lektion 10</h2>'))
+
+    const empty = buildDictionaryPrintHtml({
+      words,
+      folders,
+      selectedFolderIds: [],
+      includeNoFolder: false,
+      order: 'ko-de',
+      date: fixedDate,
+    })
+    expect(empty).not.toContain('<section class="group">')
+  })
 })

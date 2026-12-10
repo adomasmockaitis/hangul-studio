@@ -1,54 +1,72 @@
 /**
- * Hangul-Studio-Konto: Anmeldung, automatischer Abgleich mit Firebase und „App mitverbessern“.
- * Läuft parallel zum Google-Drive-Abgleich; es ist immer höchstens eine der beiden Speicherarten aktiv.
+ * Hangul-Studio-Konto: Anmeldung (Google/E-Mail), automatischer Firebase-Abgleich (v3)
+ * und Opt-in-API-Key-Sync über users/{uid}/secrets/gemini.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useToast } from './components/Toasts'
-import { setContributionSink } from './lib/contribute'
-import {
-  accountRemote, accountsAvailable, firestoreAudioRemote, authMessage, deleteAccountAndData, reauthenticate, resetPassword, sendContribution, signInEmail, signInGoogle,
-  signOutAccount, watchAuth, watchRemote,
-} from './lib/firebase'
-import { fingerprint, LOCAL_ONLY_SETTINGS, type SyncPayload } from './lib/merge'
-import { syncWithRemote } from './lib/remoteSync'
 import { setAudioRemote } from './lib/audio/voice'
+import {
+  accountRemote,
+  accountsAvailable,
+  authMessage,
+  deleteAccountAndData,
+  deleteAccountApiKey,
+  firestoreAudioRemote,
+  loadAccountApiKey,
+  reauthenticate,
+  resetPassword,
+  saveAccountApiKey,
+  signInEmail,
+  signInGoogle,
+  signOutAccount,
+  watchAuth,
+  watchRemote,
+} from './lib/firebase'
+import { fingerprint, stripLocalSettings, type SyncPayload } from './lib/merge'
+import { syncWithRemote } from './lib/remoteSync'
 import { useApp } from './store'
-import { useSync } from './sync'
 
 const K_ACCOUNT = 'hangul-studio:account-sync'
-/** Merker: Auf diesem Gerät wurde das Konto schon benutzt (dann Firebase beim Start laden) */
 const K_USED = 'hangul-studio:account-used'
-const wasUsed = () => { try { return localStorage.getItem(K_USED) === '1' } catch { return false } }
+const wasUsed = () => {
+  try {
+    return localStorage.getItem(K_USED) === '1'
+  } catch {
+    return false
+  }
+}
 
 export type AccountState = 'off' | 'idle' | 'syncing' | 'error'
-export type StorageMode = 'local' | 'drive' | 'account'
+export type StorageMode = 'local' | 'account'
 
-interface AccountUser {
+export interface AccountUser {
   uid: string
   email: string | null
   provider: 'google' | 'password' | 'other'
 }
 
 interface AccountCtx {
-  /** Ist im Projekt überhaupt ein Firebase-Konto eingerichtet? */
   available: boolean
   user: AccountUser | null
-  /** Anmeldestatus ist bekannt */
   ready: boolean
   enabled: boolean
   state: AccountState
   error: string
   lastSync: number | null
+  /** Ob ein Gemini-API-Key im Konto hinterlegt ist (null = noch nicht geprüft) */
+  accountKeySaved: boolean | null
+  accountKeyBusy: boolean
   signIn: (how: { google: true } | { email: string; password: string; create: boolean }) => Promise<boolean>
   forgotPassword: (email: string) => Promise<string>
-  /** Konto als Speicherort einschalten (trennt Google Drive) und sofort abgleichen */
   enable: () => Promise<void>
-  /** Abgleich ausschalten; angemeldet bleibt man */
   disable: () => void
   syncNow: () => Promise<void>
   signOut: () => Promise<void>
-  /** Alle Daten im Konto und das Konto selbst löschen. Liefert eine Fehlermeldung oder null */
   deleteAll: () => Promise<string | null>
+  /** Opt-in: Gemini-API-Key im Konto speichern an/aus */
+  setSyncApiKeyInAccount: (on: boolean) => Promise<void>
+  /** Entfernt den Key sofort aus dem Konto (lokaler Key bleibt auf dem Gerät erhalten) */
+  removeAccountApiKey: () => Promise<void>
 }
 
 const Ctx = createContext<AccountCtx | null>(null)
@@ -59,11 +77,9 @@ export function useAccount(): AccountCtx {
   return c
 }
 
-/** Welche Speicherart gerade aktiv ist */
 export function useStorageMode(): StorageMode {
-  const sync = useSync()
   const acc = useAccount()
-  return acc.enabled && acc.user ? 'account' : sync.enabled ? 'drive' : 'local'
+  return acc.enabled && acc.user ? 'account' : 'local'
 }
 
 function loadCfg(): { enabled: boolean; lastSync: number | null } {
@@ -74,6 +90,7 @@ function loadCfg(): { enabled: boolean; lastSync: number | null } {
     return { enabled: false, lastSync: null }
   }
 }
+
 function persist(enabled: boolean, lastSync: number | null) {
   try {
     localStorage.setItem(K_ACCOUNT, JSON.stringify({ enabled, lastSync }))
@@ -82,9 +99,37 @@ function persist(enabled: boolean, lastSync: number | null) {
   }
 }
 
+function toAccountUser(u: { uid: string; email: string | null; providerData: { providerId: string }[] }): AccountUser {
+  return {
+    uid: u.uid,
+    email: u.email,
+    provider: u.providerData.some((p) => p.providerId === 'google.com')
+      ? 'google'
+      : u.providerData.some((p) => p.providerId === 'password')
+        ? 'password'
+        : 'other',
+  }
+}
+
 export function AccountProvider({ children }: { children: ReactNode }) {
-  const { words, deleted, activity, settings, folders, deletedFolders, particles, reviewLog, conjLog, applySyncPayload } = useApp()
-  const sync = useSync()
+  const {
+    words,
+    deleted,
+    activity,
+    settings,
+    folders,
+    deletedFolders,
+    particles,
+    reviewLog,
+    conjLog,
+    curriculum,
+    hangul,
+    stories,
+    speaking,
+    sentenceHistory,
+    applySyncPayload,
+    updateSettings,
+  } = useApp()
   const toast = useToast()
   const cfg0 = useMemo(loadCfg, [])
   const [user, setUser] = useState<AccountUser | null>(null)
@@ -93,47 +138,98 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   const [lastSync, setLastSync] = useState<number | null>(cfg0.lastSync)
   const [state, setState] = useState<AccountState>(cfg0.enabled ? 'idle' : 'off')
   const [error, setError] = useState('')
+  const [accountKeySaved, setAccountKeySaved] = useState<boolean | null>(null)
+  const [accountKeyBusy, setAccountKeyBusy] = useState(false)
 
-  const live = useRef({ words, deleted, activity, settings, folders, deletedFolders, particles, reviewLog, conjLog })
-  live.current = { words, deleted, activity, settings, folders, deletedFolders, particles, reviewLog, conjLog }
+  const live = useRef({
+    words,
+    deleted,
+    activity,
+    settings,
+    folders,
+    deletedFolders,
+    particles,
+    reviewLog,
+    conjLog,
+    curriculum,
+    hangul,
+    stories,
+    speaking,
+    sentenceHistory,
+  })
+  live.current = {
+    words,
+    deleted,
+    activity,
+    settings,
+    folders,
+    deletedFolders,
+    particles,
+    reviewLog,
+    conjLog,
+    curriculum,
+    hangul,
+    stories,
+    speaking,
+    sentenceHistory,
+  }
+
   const busy = useRef(false)
   const lastFp = useRef('')
   const lastRun = useRef(0)
   const lastToast = useRef(0)
-  /**
-   * Live-Abgleich ohne Uhrvergleich (Geräteuhren weichen ab): eigene Uploads merken,
-   * jeder andere neue Stand im Konto löst einen Abgleich aus.
-   */
   const ownSaves = useRef(new Set<number>())
   const lastSeen = useRef(0)
   const rerun = useRef(false)
+  const authOffRef = useRef<(() => void) | undefined>(undefined)
 
-  // Anmeldestatus beobachten – Firebase wird nur geladen, wenn das Konto schon einmal benutzt wurde
+  const ensureAuthWatcher = useCallback(() => {
+    if (!accountsAvailable || authOffRef.current) return
+    void watchAuth((u) => {
+      setUser(u ? toAccountUser(u) : null)
+      setReady(true)
+    }).then(
+      (off) => {
+        authOffRef.current = off
+      },
+      () => setReady(true),
+    )
+  }, [])
+
   useEffect(() => {
     if (!accountsAvailable || (!cfg0.enabled && !wasUsed())) {
       setReady(true)
       return
     }
-    let off: (() => void) | undefined
-    void watchAuth((u) => {
-      setUser(u ? { uid: u.uid, email: u.email, provider: u.providerData.some((p) => p.providerId === 'google.com') ? 'google' : u.providerData.some((p) => p.providerId === 'password') ? 'password' : 'other' } : null)
-      setReady(true)
-    }).then((f) => (off = f), () => setReady(true))
-    return () => off?.()
-  }, [cfg0.enabled])
+    ensureAuthWatcher()
+    return () => {
+      authOffRef.current?.()
+      authOffRef.current = undefined
+    }
+  }, [cfg0.enabled, ensureAuthWatcher])
 
   const getLocal = useCallback((): SyncPayload => {
-    const s = live.current.settings
-    const out: Record<string, unknown> = { ...s }
-    for (const k of LOCAL_ONLY_SETTINGS) delete out[k]
-    delete out.settingsUpdatedAt
-    if (!s.syncApiKey) delete out.geminiApiKey
+    const cur = live.current
     return {
-      app: 'hangul-studio', kind: 'sync', version: 2, updatedAt: Date.now(),
-      words: live.current.words, deleted: live.current.deleted, activity: live.current.activity, settings: out,
-      settingsUpdatedAt: s.settingsUpdatedAt ?? 0, folders: live.current.folders, deletedFolders: live.current.deletedFolders, particles: live.current.particles,
-      reviewLog: live.current.reviewLog,
-      conjLog: live.current.conjLog,
+      app: 'hangul-studio',
+      kind: 'sync',
+      version: 3,
+      updatedAt: Date.now(),
+      words: cur.words,
+      deleted: cur.deleted,
+      activity: cur.activity,
+      settings: stripLocalSettings(cur.settings),
+      settingsUpdatedAt: cur.settings.settingsUpdatedAt ?? 0,
+      folders: cur.folders,
+      deletedFolders: cur.deletedFolders,
+      particles: cur.particles,
+      reviewLog: cur.reviewLog,
+      conjLog: cur.conjLog,
+      curriculum: cur.curriculum,
+      hangul: cur.hangul,
+      stories: cur.stories,
+      speaking: cur.speaking,
+      sentenceHistory: cur.sentenceHistory,
     }
   }, [])
 
@@ -154,17 +250,31 @@ export function AccountProvider({ children }: { children: ReactNode }) {
             return base.save(p)
           },
         }
-        const res = await syncWithRemote({ remote, includeApiKey: live.current.settings.syncApiKey, getLocal, applyLocal: applySyncPayload })
+        const res = await syncWithRemote({ remote, getLocal, applyLocal: applySyncPayload })
         lastFp.current = fingerprint(res.merged)
         if (res.savedAt) lastSeen.current = res.savedAt
         const now = Date.now()
         setLastSync(now)
         persist(true, now)
         setState('idle')
-        if (first) toast.show({ kind: 'success', key: 'acc-ok', title: 'Konto verbunden', text: res.changedLocal ? 'Daten aus deinem Konto wurden übernommen.' : 'Dein Stand wird ab jetzt automatisch im Konto gesichert.' })
-        else if (res.changedLocal) toast.show({ kind: 'sync', key: 'acc-ok', title: 'Aktualisiert', text: 'Neue Daten von einem anderen Gerät wurden übernommen.' })
-        else if (manual) toast.show({ kind: 'success', key: 'acc-ok', title: 'Synchronisiert', text: res.uploaded ? 'Dein Stand wurde im Konto gespeichert.' : 'Alles ist auf dem neuesten Stand.', duration: 3000 })
-        else if (res.uploaded && now - lastToast.current > 2 * 60_000) {
+        if (first) {
+          toast.show({
+            kind: 'success',
+            key: 'acc-ok',
+            title: 'Konto verbunden',
+            text: res.changedLocal ? 'Daten aus deinem Konto wurden übernommen.' : 'Dein Stand wird ab jetzt automatisch im Konto gesichert.',
+          })
+        } else if (res.changedLocal) {
+          toast.show({ kind: 'sync', key: 'acc-ok', title: 'Aktualisiert', text: 'Neue Daten von einem anderen Gerät wurden übernommen.' })
+        } else if (manual) {
+          toast.show({
+            kind: 'success',
+            key: 'acc-ok',
+            title: 'Synchronisiert',
+            text: res.uploaded ? 'Dein Stand wurde im Konto gespeichert.' : 'Alles ist auf dem neuesten Stand.',
+            duration: 3000,
+          })
+        } else if (res.uploaded && now - lastToast.current > 2 * 60_000) {
           lastToast.current = now
           toast.show({ kind: 'sync', key: 'acc-ok', title: 'Im Konto gesichert', duration: 2500 })
         }
@@ -189,12 +299,10 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   const runRef = useRef(run)
   runRef.current = run
 
-  // Beim Start und bei Änderungen abgleichen
   useEffect(() => {
     if (!enabled || !user) return
     const id = setTimeout(() => void run(user.uid), 1200)
     return () => clearTimeout(id)
-    // nur wenn sich Anmeldung oder Schalter ändern
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, user?.uid])
 
@@ -204,9 +312,27 @@ export function AccountProvider({ children }: { children: ReactNode }) {
       if (fingerprint(getLocal()) !== lastFp.current) void run(user.uid)
     }, 4000)
     return () => clearTimeout(id)
-  }, [words, deleted, activity, settings, folders, deletedFolders, particles, reviewLog, conjLog, enabled, user, getLocal, run])
+  }, [
+    words,
+    deleted,
+    activity,
+    settings,
+    folders,
+    deletedFolders,
+    particles,
+    reviewLog,
+    conjLog,
+    curriculum,
+    hangul,
+    stories,
+    speaking,
+    sentenceHistory,
+    enabled,
+    user,
+    getLocal,
+    run,
+  ])
 
-  // Live: speichert ein anderes Gerät, sofort abgleichen (ohne Neuladen)
   useEffect(() => {
     if (!enabled || !user) return
     let off: (() => void) | undefined
@@ -216,9 +342,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
       if (t === lastSeen.current || ownSaves.current.has(t)) return
       const firstSnapshot = lastSeen.current === 0
       lastSeen.current = t
-      // Der erste Stand beim Verbinden wird ohnehin beim Start abgeglichen
       if (firstSnapshot && Date.now() - lastRun.current < 10_000) return
-      // Läuft gerade ein Abgleich, danach noch einmal (sonst ginge die neue Änderung verloren)
       if (busy.current) rerun.current = true
       else void runRef.current(uid)
     }).then((f) => {
@@ -229,7 +353,6 @@ export function AccountProvider({ children }: { children: ReactNode }) {
       alive = false
       off?.()
     }
-    // runRef statt run: sonst würde der Beobachter bei jedem Neuzeichnen neu verbunden
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, user?.uid])
 
@@ -256,30 +379,69 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     return () => setAudioRemote('account', null)
   }, [enabled, user])
 
-  // „App mitverbessern“: nur mit Einwilligung und Anmeldung
+  // Opt-in API-Key beim Login prüfen / laden
   useEffect(() => {
-    setContributionSink(settings.contribute && user ? (c) => void sendContribution(c).catch(() => undefined) : null)
-    return () => setContributionSink(null)
-  }, [settings.contribute, user])
-
-  const toUser = (u: { uid: string; email: string | null; providerData: { providerId: string }[] }): AccountUser => ({
-    uid: u.uid, email: u.email, provider: u.providerData.some((p) => p.providerId === 'google.com') ? 'google' : 'password',
-  })
-
-  const signIn: AccountCtx['signIn'] = useCallback(async (how) => {
-    setError('')
-    try {
-      const u = 'google' in how ? await signInGoogle() : await signInEmail(how.email, how.password, how.create)
-      setUser(toUser(u))
-      try { localStorage.setItem(K_USED, '1') } catch { /* ignore */ }
-      // Ab jetzt den Anmeldestatus beobachten (Abmelden in einem anderen Tab usw.)
-      void watchAuth((x) => setUser(x ? toUser(x) : null))
-      return true
-    } catch (e) {
-      setError(authMessage(e))
-      return false
+    if (!user) {
+      setAccountKeySaved(null)
+      return
     }
-  }, [])
+    let alive = true
+    void loadAccountApiKey(user.uid)
+      .then((remoteKey) => {
+        if (!alive) return
+        setAccountKeySaved(!!remoteKey)
+        if (remoteKey && !live.current.settings.geminiApiKey.trim()) {
+          updateSettings({ geminiApiKey: remoteKey, syncApiKeyInAccount: true })
+          toast.show({
+            kind: 'info',
+            key: 'acc-key',
+            title: 'Gemini-API-Key geladen',
+            text: 'Dein im Konto gespeicherter API-Key wurde auf diesem Gerät übernommen.',
+          })
+        }
+      })
+      .catch(() => {
+        if (alive) setAccountKeySaved(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [user?.uid, updateSettings, toast])
+
+  // Wenn Opt-in aktiv ist und sich der lokale Key ändert, im Konto nachführen
+  useEffect(() => {
+    if (!user || !settings.syncApiKeyInAccount) return
+    const trimmed = settings.geminiApiKey.trim()
+    if (!trimmed) return
+    const uid = user.uid
+    const id = setTimeout(() => {
+      void saveAccountApiKey(uid, trimmed)
+        .then(() => setAccountKeySaved(true))
+        .catch(() => undefined)
+    }, 800)
+    return () => clearTimeout(id)
+  }, [user?.uid, settings.syncApiKeyInAccount, settings.geminiApiKey])
+
+  const signIn: AccountCtx['signIn'] = useCallback(
+    async (how) => {
+      setError('')
+      try {
+        const u = 'google' in how ? await signInGoogle() : await signInEmail(how.email, how.password, how.create)
+        setUser(toAccountUser(u))
+        try {
+          localStorage.setItem(K_USED, '1')
+        } catch {
+          /* ignore */
+        }
+        ensureAuthWatcher()
+        return true
+      } catch (e) {
+        setError(authMessage(e))
+        return false
+      }
+    },
+    [ensureAuthWatcher],
+  )
 
   const forgotPassword = useCallback(async (email: string) => {
     try {
@@ -292,11 +454,10 @@ export function AccountProvider({ children }: { children: ReactNode }) {
 
   const enable = useCallback(async () => {
     if (!user) return
-    if (sync.enabled) sync.disconnect()
     setEnabled(true)
     persist(true, lastSync)
     await run(user.uid, false, true)
-  }, [user, sync, lastSync, run])
+  }, [user, lastSync, run])
 
   const disable = useCallback(() => {
     setEnabled(false)
@@ -312,7 +473,13 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     disable()
     await signOutAccount()
     setUser(null)
-    toast.show({ kind: 'info', key: 'acc-ok', title: 'Abgemeldet', text: 'Deine Daten bleiben auf diesem Gerät und in deinem Konto.' })
+    setAccountKeySaved(null)
+    toast.show({
+      kind: 'info',
+      key: 'acc-ok',
+      title: 'Abgemeldet',
+      text: 'Deine Daten bleiben auf diesem Gerät und in deinem Konto.',
+    })
   }, [disable, toast])
 
   const deleteAll = useCallback(async () => {
@@ -326,20 +493,122 @@ export function AccountProvider({ children }: { children: ReactNode }) {
       }
       disable()
       setUser(null)
+      setAccountKeySaved(null)
       return null
     } catch (e) {
       return authMessage(e)
     }
   }, [disable])
 
-  // Wird Google Drive verbunden, endet der Konto-Abgleich (immer nur ein Speicherort)
-  useEffect(() => {
-    if (sync.enabled && enabled) disable()
-  }, [sync.enabled, enabled, disable])
+  const setSyncApiKeyInAccount = useCallback(
+    async (on: boolean) => {
+      updateSettings({ syncApiKeyInAccount: on })
+      if (!on || !user) return
+      setAccountKeyBusy(true)
+      try {
+        const localKey = live.current.settings.geminiApiKey.trim()
+        if (localKey) {
+          await saveAccountApiKey(user.uid, localKey)
+          setAccountKeySaved(true)
+          toast.show({
+            kind: 'success',
+            key: 'acc-key',
+            title: 'API-Key im Konto gespeichert',
+            text: 'Steht ab jetzt auch auf deinen anderen Geräten bereit.',
+          })
+        } else {
+          const remoteKey = await loadAccountApiKey(user.uid)
+          if (remoteKey) {
+            updateSettings({ geminiApiKey: remoteKey, syncApiKeyInAccount: true })
+            setAccountKeySaved(true)
+            toast.show({
+              kind: 'info',
+              key: 'acc-key',
+              title: 'API-Key aus Konto geladen',
+            })
+          }
+        }
+      } catch (e) {
+        updateSettings({ syncApiKeyInAccount: false })
+        toast.show({
+          kind: 'error',
+          key: 'acc-key',
+          title: 'Key-Sync fehlgeschlagen',
+          text: authMessage(e),
+        })
+      } finally {
+        setAccountKeyBusy(false)
+      }
+    },
+    [user, updateSettings, toast],
+  )
+
+  const removeAccountApiKey = useCallback(async () => {
+    if (!user) return
+    setAccountKeyBusy(true)
+    try {
+      await deleteAccountApiKey(user.uid)
+      setAccountKeySaved(false)
+      updateSettings({ syncApiKeyInAccount: false })
+      toast.show({
+        kind: 'info',
+        key: 'acc-key',
+        title: 'API-Key aus Konto entfernt',
+        text: 'Auf diesem Gerät bleibt der Key erhalten, im Konto wurde er gelöscht.',
+      })
+    } catch (e) {
+      toast.show({
+        kind: 'error',
+        key: 'acc-key',
+        title: 'Entfernen fehlgeschlagen',
+        text: authMessage(e),
+      })
+    } finally {
+      setAccountKeyBusy(false)
+    }
+  }, [user, updateSettings, toast])
 
   const value = useMemo<AccountCtx>(
-    () => ({ available: accountsAvailable, user, ready, enabled, state, error, lastSync, signIn, forgotPassword, enable, disable, syncNow, signOut, deleteAll }),
-    [user, ready, enabled, state, error, lastSync, signIn, forgotPassword, enable, disable, syncNow, signOut, deleteAll],
+    () => ({
+      available: accountsAvailable,
+      user,
+      ready,
+      enabled,
+      state,
+      error,
+      lastSync,
+      accountKeySaved,
+      accountKeyBusy,
+      signIn,
+      forgotPassword,
+      enable,
+      disable,
+      syncNow,
+      signOut,
+      deleteAll,
+      setSyncApiKeyInAccount,
+      removeAccountApiKey,
+    }),
+    [
+      user,
+      ready,
+      enabled,
+      state,
+      error,
+      lastSync,
+      accountKeySaved,
+      accountKeyBusy,
+      signIn,
+      forgotPassword,
+      enable,
+      disable,
+      syncNow,
+      signOut,
+      deleteAll,
+      setSyncApiKeyInAccount,
+      removeAccountApiKey,
+    ],
   )
+
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

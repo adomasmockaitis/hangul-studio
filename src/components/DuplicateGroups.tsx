@@ -1,25 +1,33 @@
 import { useState } from 'react'
 import { Check, Loader2, Sparkles, X } from 'lucide-react'
-import { distinguishPrompt, parseDistinguish, type DupEntry, type DupGroup } from '../lib/scanDuplicates'
-import { callGeminiWithFallback } from '../lib/gemini'
+import { AiAuthError, AiUnavailableError, aiRouter } from '../lib/aiRouter'
+import { sharpenTranslationsAi } from '../lib/scanAi'
+import type { DupEntry, DupGroup } from '../lib/scanDuplicates'
+import { Button } from './ui'
 
 /**
  * Wörter mit gleicher Bedeutung nebeneinander: eins behalten, beide behalten oder Gemini unterscheiden lassen.
- * Wird im Scanner (neue Wörter) und im Wörterbuch (bestehende Wörter) verwendet.
+ * Wird im Scanner (neue Wörter) und im Hygiene-Panel (bestehende Wörter) verwendet.
  * Nichts passiert ohne Bestätigung: Gemini macht nur Vorschläge, die man ansieht, anpasst und dann übernimmt.
  */
-export function DuplicateGroups({ groups, apiKey, model, onKeepOnly, onKeepBoth, onApply, sourceLabel }: {
+export function DuplicateGroups({
+  groups,
+  hasAi,
+  onKeepOnly,
+  onKeepBoth,
+  onApply,
+  sourceLabel,
+}: {
   groups: DupGroup[]
-  /** leer = kein Gemini */
-  apiKey: string
-  model: string
+  /** false = kein Gemini-Key hinterlegt */
+  hasAi?: boolean
   onKeepOnly: (g: DupGroup, e: DupEntry) => void
   onKeepBoth: (g: DupGroup) => void
   /** Bestätigte neue Übersetzungen (Eintrag-ID → Deutsch) */
   onApply: (g: DupGroup, changes: Map<string, string>) => void
   sourceLabel?: (e: DupEntry) => string
 }) {
-  const hasKey = !!apiKey.trim()
+  const aiEnabled = hasAi ?? aiRouter.hasKey()
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState('')
   /** Vorschläge je Gruppe (Eintrag-ID → neue Übersetzung), noch nicht übernommen */
@@ -29,20 +37,32 @@ export function DuplicateGroups({ groups, apiKey, model, onKeepOnly, onKeepBoth,
     setBusy(g.key)
     setError('')
     try {
-      const changes = await sharpenTranslations(apiKey.trim(), model, g.entries)
-      if (!changes.size) throw new Error('Gemini hat keine andere Übersetzung vorgeschlagen')
-      setProposals((p) => ({ ...p, [g.key]: Object.fromEntries(g.entries.map((e) => [e.id, changes.get(e.id) ?? e.german])) }))
+      const changes = await sharpenTranslationsAi(g.entries)
+      if (!changes.size) throw new Error('Gemini hat keine andere Übersetzung vorgeschlagen.')
+      setProposals((p) => ({
+        ...p,
+        [g.key]: Object.fromEntries(g.entries.map((e) => [e.id, changes.get(e.id) ?? e.german])),
+      }))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Fehler')
+      if (err instanceof AiUnavailableError) {
+        setError('Gerade ist kein KI-Modell erreichbar. Du kannst die Übersetzungen manuell anpassen oder später erneut prüfen.')
+      } else if (err instanceof AiAuthError) {
+        setError('Kein gültiger Gemini-API-Key hinterlegt.')
+      } else {
+        setError(err instanceof Error ? err.message : 'Fehler bei der KI-Anfrage')
+      }
     } finally {
       setBusy(null)
     }
   }
-  const drop = (key: string) => setProposals((p) => {
-    const n = { ...p }
-    delete n[key]
-    return n
-  })
+
+  const drop = (key: string) =>
+    setProposals((p) => {
+      const n = { ...p }
+      delete n[key]
+      return n
+    })
+
   const apply = (g: DupGroup) => {
     const prop = proposals[g.key]
     const changes = new Map<string, string>()
@@ -59,78 +79,100 @@ export function DuplicateGroups({ groups, apiKey, model, onKeepOnly, onKeepBoth,
       {groups.map((g) => {
         const prop = proposals[g.key]
         return (
-          <div key={g.key} className="space-y-2 rounded-xl bg-surface p-3">
+          <div key={g.key} className="space-y-2.5 rounded-2xl border border-separator bg-surface p-3.5">
             <p className="text-xs text-label-2">
-              {g.kind === 'german'
-                ? <>Gleiche Bedeutung: <span className="font-semibold text-label">„{g.entries[0].german}“</span></>
-                : <>Gleiches Wort: <span lang="ko" className="font-semibold text-label">{g.shared}</span></>}
+              {g.kind === 'german' ? (
+                <>
+                  Gleiche Bedeutung: <span className="font-semibold text-label">„{g.entries[0].german}“</span>
+                </>
+              ) : (
+                <>
+                  Gleiches Wort:{' '}
+                  <span lang="ko" className="font-ko font-semibold text-label">
+                    {g.shared}
+                  </span>
+                </>
+              )}
             </p>
             {prop ? (
-              // Vorschlag von Gemini: vorher → nachher, anpassbar; erst „Übernehmen“ ändert etwas
-              <div className="space-y-2 rounded-xl border border-blue/30 bg-blue/5 p-2.5">
-                <p className="text-xs font-medium text-blue">Vorschlag von Gemini – noch nichts geändert</p>
+              <div className="space-y-2.5 rounded-xl border border-accent/30 bg-accent-soft/50 p-3">
+                <p className="text-xs font-semibold text-accent">Vorschlag von Gemini – noch nichts geändert</p>
                 {g.entries.map((e) => (
-                  <div key={e.id} className="grid items-center gap-1.5 sm:grid-cols-[6rem_1fr_1fr]">
-                    <span lang="ko" className="text-lg font-semibold">{e.korean}</span>
-                    <span className="truncate text-sm text-label-3 line-through decoration-label-4">{e.german || '–'}</span>
+                  <div key={e.id} className="grid items-center gap-2 sm:grid-cols-[7rem_1fr_1fr]">
+                    <span lang="ko" className="font-ko text-base font-semibold text-label">
+                      {e.korean}
+                    </span>
+                    <span className="truncate text-sm text-label-3 line-through">{e.german || '–'}</span>
                     <input
-                      className="input !py-1.5 text-sm"
+                      className="input text-sm"
                       value={prop[e.id] ?? ''}
-                      onChange={(ev) => setProposals((p) => ({ ...p, [g.key]: { ...p[g.key], [e.id]: ev.target.value } }))}
+                      onChange={(ev) =>
+                        setProposals((p) => ({ ...p, [g.key]: { ...p[g.key], [e.id]: ev.target.value } }))
+                      }
                       aria-label={`Neue Übersetzung für ${e.korean}`}
                     />
                   </div>
                 ))}
                 <div className="flex flex-wrap gap-2 pt-1">
-                  <button className="btn-primary text-sm" onClick={() => apply(g)}><Check size={15} /> Übernehmen</button>
-                  <button className="btn-soft text-sm" onClick={() => drop(g.key)}><X size={15} /> Verwerfen</button>
+                  <Button variant="primary" size="sm" onClick={() => apply(g)}>
+                    <Check size={15} /> Übernehmen
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={() => drop(g.key)}>
+                    <X size={15} /> Verwerfen
+                  </Button>
                 </div>
               </div>
             ) : (
               <>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {g.entries.map((e) => (
-                    <div key={e.id} className="flex items-center gap-2 rounded-xl border border-separator p-2.5">
+                    <div key={e.id} className="flex items-center gap-2 rounded-xl border border-separator bg-surface-2/40 p-2.5">
                       <div className="min-w-0 flex-1">
-                        <p lang="ko" className="text-lg font-semibold leading-tight">{e.korean}</p>
+                        <p lang="ko" className="font-ko text-lg font-semibold leading-tight text-label">
+                          {e.korean}
+                        </p>
                         <p className="truncate text-sm text-label-2">{e.german || '–'}</p>
                         {sourceLabel && <p className="text-[11px] text-label-3">{sourceLabel(e)}</p>}
                       </div>
-                      <button className="btn-soft shrink-0 !px-3 text-sm" onClick={() => onKeepOnly(g, e)} title="Nur dieses behalten">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="shrink-0"
+                        onClick={() => onKeepOnly(g, e)}
+                        title="Nur dieses behalten"
+                      >
                         <Check size={15} /> Nur das
-                      </button>
+                      </Button>
                     </div>
                   ))}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {hasKey && (
-                    <button className="btn-soft text-sm" onClick={() => void ask(g)} disabled={busy !== null}>
-                      {busy === g.key ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />} Unterschiede vorschlagen
-                    </button>
+                  {aiEnabled && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void ask(g)}
+                      disabled={busy !== null}
+                    >
+                      {busy === g.key ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
+                      Unterschiede vorschlagen
+                    </Button>
                   )}
-                  <button className="btn-soft text-sm" onClick={() => onKeepBoth(g)}>Beide behalten</button>
+                  <Button variant="secondary" size="sm" onClick={() => onKeepBoth(g)}>
+                    Beide behalten
+                  </Button>
                 </div>
               </>
             )}
           </div>
         )
       })}
-      {error && <p className="text-sm text-red">Gemini konnte keine Unterscheidung vorschlagen: {error}</p>}
-      {!hasKey && <p className="text-xs text-label-3">Mit Gemini-Key kann die App vorschlagen, wie sich die Übersetzungen unterscheiden lassen.</p>}
+      {error && <p className="text-sm text-danger">{error}</p>}
+      {!aiEnabled && (
+        <p className="text-xs text-label-3">
+          Mit Gemini-API-Key kann die App vorschlagen, wie sich die Übersetzungen unterscheiden lassen.
+        </p>
+      )}
     </div>
   )
-}
-
-/** Gemini schärft die deutschen Übersetzungen einer Gruppe: Ergebnis je Eintrag-ID (nur geänderte) */
-export async function sharpenTranslations(apiKey: string, model: string, entries: DupEntry[]): Promise<Map<string, string>> {
-  const r = await callGeminiWithFallback(apiKey, model, [{ text: distinguishPrompt(entries) }], undefined, { timeoutMs: 25_000 })
-  const out = parseDistinguish(r.text)
-  if (!out.length) throw new Error('Keine verwertbare Antwort')
-  const norm = (s: string) => s.replace(/\s+/g, '')
-  const changes = new Map<string, string>()
-  entries.forEach((e, i) => {
-    const hit = out.find((o) => norm(o.korean) === norm(e.korean)) ?? out[i]
-    if (hit && hit.german !== e.german) changes.set(e.id, hit.german)
-  })
-  return changes
 }

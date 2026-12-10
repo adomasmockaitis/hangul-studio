@@ -1,8 +1,45 @@
-import { describe, expect, it } from 'vitest'
-import { WORKSHEET_A, WORKSHEET_B } from './examples'
-import { buildExamPrompt, parseExam, presentParticleForms, validateExam } from './generate'
-import { buildExamGradePrompt, emptyExamAnswers, gradeExam, gradeObjective, parseExamGrades, percentToNote } from './grade'
-import { REQUIRED_PARTICLE_FORMS, type ExamPaper, type ExamVocabWord } from './types'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryBackend, initStorage, resetStorageForTests } from '../storage'
+import { hasBatchim } from '../grammar/particles'
+import {
+  buildGenerationPrompt,
+  buildOfflineExam,
+  generateExam,
+  generateExamForProfile,
+  mergeAiContent,
+  sanitizeAiContent,
+  type ExamAiRouter,
+} from './generate'
+import {
+  applySelfGrades,
+  emptyAnswers,
+  gradeDeterministic,
+  gradeExam,
+  parseAiGrades,
+  percentToNote,
+} from './grade'
+import {
+  REQUIRED_PARTICLE_FORMS,
+  buildConjugationTasks,
+  buildCopulaTasks,
+  buildErrorTasks,
+  buildNegationTasks,
+  buildParticleTasks,
+  buildPronunciationTasks,
+} from './pool'
+import { CUSTOM_DURATIONS, EXAM_PROFILES, FINAL_TOPICS, MIDTERM_TOPICS, customCounts, resolveExamConfig } from './profiles'
+import {
+  deleteExamAttempt,
+  formatExamTimer,
+  loadActiveExam,
+  loadExamHistory,
+  loadExamInputMode,
+  saveActiveExam,
+  saveExamAttempt,
+  saveExamInputMode,
+  updateExamAttempt,
+} from './storage'
+import { MAX_EXAM_HISTORY, type ExamAttempt, type ExamPaper, type ExamTask } from './types'
 
 function seeded(seed = 12345) {
   let s = seed
@@ -12,211 +49,159 @@ function seeded(seed = 12345) {
   }
 }
 
-describe('buildExamPrompt', () => {
-  it('enthält beide Übungsblätter wörtlich, alle 17 Pflichtpartikeln und das aktive Vokabular', () => {
-    const vocab: ExamVocabWord[] = [
-      { korean: '학교', german: 'Schule', wordType: 'noun' },
-      { korean: '마시다', german: 'trinken', wordType: 'verb' },
-    ]
-    const prompt = buildExamPrompt(vocab)
-    expect(prompt).toContain(WORKSHEET_A)
-    expect(prompt).toContain(WORKSHEET_B)
+describe('Klausur-Profile (profiles.ts)', () => {
+  it('konfiguriert Zwischenklausur (Woche 1–7) mit 60 Min. und 20 Partikeln', () => {
+    const cfg = resolveExamConfig('midterm')
+    expect(cfg.profile).toBe('midterm')
+    expect(cfg.durationMin).toBe(60)
+    expect(cfg.topics).toEqual(MIDTERM_TOPICS)
+    expect(cfg.counts.particles).toBe(20)
+    expect(cfg.counts.intro).toBeGreaterThan(0)
+    expect(cfg.counts.copula).toBeGreaterThan(0)
+    expect(cfg.counts.translation).toBeGreaterThan(0)
+  })
+
+  it('konfiguriert Abschlussklausur (Woche 1–14) mit 90 Min. und allen Aufbauthemen', () => {
+    const cfg = resolveExamConfig('final')
+    expect(cfg.profile).toBe('final')
+    expect(cfg.durationMin).toBe(90)
+    expect(cfg.topics).toEqual(FINAL_TOPICS)
+    expect(cfg.topics).toContain('conjugation')
+    expect(cfg.topics).toContain('negation')
+    expect(cfg.topics).toContain('comparison')
+    expect(cfg.topics).toContain('questionWords')
+    expect(cfg.topics).toContain('pronunciation')
+  })
+
+  it('konfiguriert Custom-Klausur mit gewählten Themen, 30/60/90 Min. und gerader Übersetzungszahl', () => {
+    for (const d of CUSTOM_DURATIONS) {
+      const cfg = resolveExamConfig('custom', {
+        topics: ['pronunciation', 'translation', 'particles'],
+        durationMin: d,
+      })
+      expect(cfg.durationMin).toBe(d)
+      expect(cfg.topics).toEqual(['particles', 'translation', 'pronunciation'])
+      expect((cfg.counts.translation ?? 0) % 2).toBe(0)
+    }
+    const fallback = resolveExamConfig('custom', { topics: ['copula'], durationMin: 45 })
+    expect(fallback.durationMin).toBe(EXAM_PROFILES.custom.durationMin)
+    expect(customCounts(['particles'], 30).particles).toBeGreaterThanOrEqual(2)
+  })
+})
+
+describe('Deterministische Aufgaben-Pools (pool.ts)', () => {
+  it('erzeugt 20 gemischte Partikel-Lückensätze mit allen 17 Pflichtformen plus 3× Ø', () => {
+    const tasks = buildParticleTasks(20, seeded(42))
+    expect(tasks).toHaveLength(20)
+    const answers = tasks.map((t) => t.answer)
+    for (const form of REQUIRED_PARTICLE_FORMS) {
+      expect(answers, `Pflichtform "${form}" fehlt`).toContain(form)
+    }
+    expect(answers.filter((a) => a === 'Ø')).toHaveLength(3)
+  })
+
+  it('erzeugt 이에요/예요 exakt nach 받침-Regel', () => {
+    const tasks = buildCopulaTasks(8, seeded(7))
+    expect(tasks).toHaveLength(8)
+    for (const t of tasks) {
+      const expected = hasBatchim(t.stem) ? '이에요' : '예요'
+      expect(t.answer).toBe(expected)
+    }
+  })
+
+  it('erzeugt Konjugation (4 Formen), Verneinung (안/못), Aussprache und Fehlersuche deterministisch', () => {
+    const conj = buildConjugationTasks(8, seeded(1))
+    expect(new Set(conj.map((c) => c.form))).toEqual(new Set(['present', 'formal', 'honorific', 'past']))
+
+    const neg = buildNegationTasks(4, seeded(2))
+    expect(neg.some((n) => n.neg === 'an')).toBe(true)
+    expect(neg.some((n) => n.neg === 'mot')).toBe(true)
+    expect(neg.every((n) => n.accepted.length > 0)).toBe(true)
+
+    const pron = buildPronunciationTasks(5, seeded(3))
+    expect(pron).toHaveLength(5)
+    expect(pron.every((p) => p.answer.length > 0)).toBe(true)
+
+    const errs = buildErrorTasks(4, seeded(4))
+    expect(errs).toHaveLength(4)
+    expect(errs.every((e) => e.errorIndex >= 0 && e.errorIndex < e.tokens.length)).toBe(true)
+  })
+})
+
+describe('Hybride Generierung (generate.ts)', () => {
+  it('baut KI-Prompt mit aktivem Wortschatz und bereinigt KI-Antworten', () => {
+    const prompt = buildGenerationPrompt({ intro: 3, koDe: 3, deKo: 3 }, [
+      { korean: '학교', german: 'Schule' },
+      { korean: '마시다', german: 'trinken' },
+    ])
     expect(prompt).toContain('학교=Schule')
     expect(prompt).toContain('마시다=trinken')
-    for (const form of REQUIRED_PARTICLE_FORMS) {
-      expect(prompt).toContain(form)
-    }
-  })
 
-  it('erzeugt gezielten Nachfrage-Prompt für fehlende Partikelformen', () => {
-    const prompt = buildExamPrompt([{ korean: '선생님', german: 'Lehrer' }], {
-      missingForms: ['께', '하고'],
-      needPart3: 5,
+    const clean = sanitizeAiContent({
+      intro: [
+        { q: '이름이 뭐예요?', sample: '저는 민수예요.' },
+        { q: 'Not Korean', sample: 'x' },
+      ],
+      koDe: [
+        { ko: '저는 커피를 마셔요.', de: 'Ich trinke Kaffee.' },
+        { ko: 'abc', de: '한국어' },
+      ],
+      deKo: [
+        { de: 'Ich esse Brot.', ko: '저는 빵을 먹어요.', alternatives: ['빵을 먹어요.', 'invalid'] },
+      ],
     })
-    expect(prompt).toContain('께, 하고')
+    expect(clean.intro).toHaveLength(1)
+    expect(clean.koDe).toHaveLength(1)
+    expect(clean.deKo).toHaveLength(1)
+    expect(clean.deKo[0].alternatives).toEqual(['빵을 먹어요.'])
+  })
+
+  it('fällt ohne API-Key sauber auf den Offline-Reserve-Pool zurück', async () => {
+    const router: ExamAiRouter = {
+      hasKey: () => false,
+      json: vi.fn(),
+    }
+    const paper = await generateExamForProfile('midterm', undefined, {
+      router,
+      rnd: seeded(99),
+      now: () => 1700000000000,
+    })
+    expect(paper.aiUsed).toBe(false)
+    expect(paper.aiNote).toBeTruthy()
+    expect(paper.tasks.filter((t) => t.kind === 'particle')).toHaveLength(20)
+    expect(paper.tasks.filter((t) => t.kind === 'free-ko')).toHaveLength(3)
+    expect(paper.tasks.filter((t) => t.kind === 'translate')).toHaveLength(6)
+    expect(router.json).not.toHaveBeenCalled()
+  })
+
+  it('merged KI-Aufgaben in freie Slots, während deterministische Aufgaben offline bleiben', async () => {
+    const router: ExamAiRouter = {
+      hasKey: () => true,
+      json: vi.fn().mockResolvedValue({
+        model: 'mock',
+        ms: 120,
+        data: {
+          intro: [{ q: '어디에 살아요?', sample: '저는 베를린에 살아요.' }],
+          koDe: [{ ko: '오늘 날씨가 좋아요.', de: 'Heute ist das Wetter gut.' }],
+          deKo: [{ de: 'Ich lerne Koreanisch.', ko: '저는 한국어를 공부해요.', alternatives: ['한국어를 공부해요.'] }],
+        },
+      }),
+    }
+    const cfg = resolveExamConfig('custom', { topics: ['intro', 'copula', 'translation'], durationMin: 30 })
+    const paper = await generateExam(cfg, { router, rnd: seeded(5) })
+    expect(paper.aiUsed).toBe(true)
+    expect(paper.tasks.some((t) => t.kind === 'free-ko' && t.source === 'ai' && t.q === '어디에 살아요?')).toBe(true)
+    expect(paper.tasks.some((t) => t.kind === 'translate' && t.dir === 'ko-de' && t.source === 'ai')).toBe(true)
+    expect(paper.tasks.every((t) => (t.kind === 'copula' ? t.source === 'offline' : true))).toBe(true)
+
+    const offline = buildOfflineExam(cfg, { rnd: seeded(5) })
+    const merged = mergeAiContent(offline, { intro: [], koDe: [], deKo: [] })
+    expect(merged.aiUsed).toBe(false)
   })
 })
 
-describe('parseExam', () => {
-  it('parst Beispiel-JSON (auch mit Codefences), normiert accepted und verwirft Grammatikfehler', () => {
-    const sampleJson = '```json\n' + JSON.stringify({
-      part1: [
-        { q: '이름이 뭐예요?' },
-        { q: '어느 나라 사람이에요?' },
-        { q: '직업이 뭐예요?' },
-      ],
-      part2: [
-        { stem: '이것은 바나나___', answer: '이에요' }, // absichtlich falsch im Roh-JSON → wird deterministisch zu 예요 korrigiert
-        { stem: '티나는 대학생', answer: '이에요' },
-      ],
-      part3: [
-        { ko: '저녁{에} 다름슈타트{에서} 친구를 만나요.', accepted: [[], []] },
-        { ko: '마트에서 과자{와} 초콜릿{을} 사요.', accepted: [[], []] },
-        { ko: '제 동생이 우리 언니{에게} 이메일을 써요.', accepted: [['께']] }, // 께 darf nicht akzeptiert werden, 한테 wird automatisch ergänzt
-        { ko: '저는 선생님{께} 이메일을 써요.', accepted: [['에게', '한테']] }, // bei 께 bleibt accepted leer
-        { ko: '저는 오늘{에} 집에 있어요.', accepted: [[]] }, // ungültig: 에 nach 오늘
-        { ko: '저{가} 커피를 마셔요.', accepted: [[]] }, // ungültig: 저+가 muss 제가 sein
-        { ko: '친구{이} 와요.', accepted: [[]] }, // ungültig: falsche Konsonantenform nach Vokal
-      ],
-      part4: [
-        { ko: '저는 커피만 마셔요.', de: 'Ich trinke nur Kaffee.' },
-        { ko: '저는 오늘에 시간이 있어요.', de: 'Ich habe heute Zeit.' }, // ungültig: 오늘에
-      ],
-      glossary: [
-        { ko: '신발', de: 'Schuhe' },
-        { ko: '신발', de: 'Duplikat' },
-      ],
-    }) + '\n```'
-
-    const exam = parseExam(sampleJson, 1700000000000)
-    expect(exam.part1).toHaveLength(3)
-    expect(exam.part2).toEqual([
-      { stem: '이것은 바나나', answer: '예요' },
-      { stem: '티나는 대학생', answer: '이에요' },
-    ])
-    expect(exam.part3).toHaveLength(4)
-    expect(exam.part3[1].accepted[0]).toContain('하고')
-    expect(exam.part3[2].accepted[0]).toEqual(['한테'])
-    expect(exam.part3[3].accepted[0]).toEqual([])
-    expect(exam.part4).toEqual([{ ko: '저는 커피만 마셔요.', de: 'Ich trinke nur Kaffee.' }])
-    expect(exam.glossary).toEqual([{ ko: '신발', de: 'Schuhe' }])
-  })
-})
-
-describe('validateExam', () => {
-  it('erkennt fehlende Partikelformen und füllt auf alle 17 Formen sowie mindestens 20 Sätze in Teil 3 auf', () => {
-    const partial: ExamPaper = {
-      id: 'test-1',
-      createdAt: 1,
-      part1: [{ q: '이름이 뭐예요?' }],
-      part2: [{ stem: '이것은 바나나', answer: '예요' }],
-      part3: [
-        { ko: '비{가} 와요.', accepted: [[]] },
-        { ko: '집{에} 가요.', accepted: [[]] },
-      ],
-      part4: [{ ko: '저는 커피만 마셔요.', de: 'Ich trinke nur Kaffee.' }],
-      glossary: [],
-    }
-
-    const withoutFill = validateExam(partial, undefined, { fillUp: false, rnd: seeded(1) })
-    expect(withoutFill.valid).toBe(false)
-    expect(withoutFill.missingForms).toHaveLength(15)
-    expect(withoutFill.missingForms).not.toContain('가')
-    expect(withoutFill.missingForms).not.toContain('에')
-    expect(withoutFill.missingForms).toContain('께')
-    expect(withoutFill.missingForms).toContain('하고')
-
-    const filled = validateExam(partial, undefined, { fillUp: true, rnd: seeded(1) })
-    expect(filled.filledUp).toBe(true)
-    expect(filled.missingForms).toHaveLength(15)
-    expect(filled.exam.part1).toHaveLength(3)
-    expect(filled.exam.part2).toHaveLength(4)
-    expect(filled.exam.part3.length).toBeGreaterThanOrEqual(20)
-    expect(filled.exam.part4).toHaveLength(5)
-
-    const presentAfter = presentParticleForms(filled.exam.part3)
-    for (const form of REQUIRED_PARTICLE_FORMS) {
-      expect(presentAfter.has(form), `Pflichtform "${form}" muss in Teil 3 vorkommen`).toBe(true)
-    }
-  })
-
-  it('verwirft in Teil 3 und 4 Sätze mit Inhaltswörtern außerhalb des aktiven Wortschatzes', () => {
-    const activeWords: ExamVocabWord[] = [
-      { korean: '커피', german: 'Kaffee', wordType: 'noun' },
-      { korean: '마시다', german: 'trinken', wordType: 'verb' },
-      { korean: '집', german: 'Haus', wordType: 'noun' },
-    ]
-    const draft: ExamPaper = {
-      id: 'vocab-test',
-      createdAt: 1,
-      part1: [
-        { q: '이름이 뭐예요?' },
-        { q: '어느 나라 사람이에요?' },
-        { q: '직업이 뭐예요?' },
-      ],
-      part2: [
-        { stem: '이것은 커피', answer: '예요' },
-        { stem: '저것은 집', answer: '이에요' },
-        { stem: '이것은 제 집', answer: '이에요' },
-        { stem: '저것은 우리 커피', answer: '예요' },
-      ],
-      part3: [
-        // Erlaubt: 저 (Pronomen), 오늘 (Zeitwort), 커피, 마시다, 집, 있다
-        { ko: '저는 오늘 집{에서} 커피{를} 마셔요.', accepted: [[], []] },
-        // Verboten: 도서관 und 읽다 stehen nicht im aktiven Wortschatz
-        { ko: '저는 도서관{에서} 책{을} 읽어요.', accepted: [[], []] },
-      ],
-      part4: [
-        { ko: '저는 지금 집에 있어요.', de: 'Ich bin jetzt zu Hause.' },
-        { ko: '우리 언니는 수박을 먹어요.', de: 'Meine Schwester isst Wassermelone.' }, // fremd: 언니, 수박, 먹다
-      ],
-      glossary: [],
-    }
-
-    const res = validateExam(draft, activeWords, { fillUp: false, rnd: seeded(7) })
-    expect(res.rejectedPart3).toBe(1)
-    expect(res.rejectedPart4).toBe(1)
-    expect(res.exam.part3).toHaveLength(1)
-    expect(res.exam.part3[0].ko).toBe('저는 오늘 집{에서} 커피{를} 마셔요.')
-    expect(res.exam.part4).toHaveLength(1)
-    expect(res.exam.part4[0].ko).toBe('저는 지금 집에 있어요.')
-  })
-})
-
-describe('gradeObjective', () => {
-  it('prüft Teil 2 sowie Teil 3 inkl. 과/와 ↔ 하고, 에게 ↔ 한테 (nicht 께) und weist ∅/leer ab', () => {
-    const exam: ExamPaper = {
-      id: 'grade-test',
-      createdAt: 1,
-      part1: [{ q: '이름이 뭐예요?' }],
-      part2: [
-        { stem: '이것은 바나나', answer: '예요' },
-        { stem: '티나는 대학생', answer: '이에요' },
-      ],
-      part3: [
-        { ko: '마트에서 과자{와} 빵{과} 우유{를} 사요.', accepted: [['하고'], ['하고'], []] },
-        { ko: '엄마{하고} 형{하고} 가요.', accepted: [['와'], ['과']] },
-        { ko: '친구{에게} 강아지{한테} 선생님{께} 줘요.', accepted: [['한테'], ['에게'], []] },
-        { ko: '저는 오늘 집{에} 있어요.', accepted: [[]] },
-      ],
-      part4: [{ ko: '저는 커피만 마셔요.', de: 'Ich trinke nur Kaffee.' }],
-      glossary: [],
-    }
-
-    const answers = emptyExamAnswers(exam)
-    answers.part2 = [' 예요. ', '예요'] // 1. richtig, 2. falsch (대학생 braucht 이에요)
-    answers.part3 = [
-      ['하고', '하고', '를'], // alle 3 richtig (하고 gilt für 와 und 과)
-      ['과', '과'],          // 1. falsch (엄마 endet auf Vokal → 와/하고, nicht 과!), 2. richtig (형 + 과)
-      ['한테', '께', '한테'], // 1. richtig (에게 ↔ 한테), 2. falsch (께 nie Alternative), 3. falsch (선생님께 braucht 께)
-      ['∅'],                // falsch: ∅ nicht nötig/erlaubt in Teil 3
-    ]
-
-    const res = gradeObjective(exam, answers)
-    expect(res.part2Points).toBe(1)
-    expect(res.part2Max).toBe(2)
-    expect(res.part2[0].ok).toBe(true)
-    expect(res.part2[1].ok).toBe(false)
-
-    // Lücke 1: 3/3, Lücke 2: 1/2, Lücke 3: 1/3, Lücke 4: 0/1 => 5 / 9
-    expect(res.part3[0].points).toBe(3)
-    expect(res.part3[0].gaps[0].usedAlt).toBe(true)
-    expect(res.part3[1].gaps.map((g) => g.ok)).toEqual([false, true])
-    expect(res.part3[2].gaps.map((g) => g.ok)).toEqual([true, false, false])
-    expect(res.part3[3].gaps[0].ok).toBe(false)
-    expect(res.part3Points).toBe(5)
-    expect(res.part3Max).toBe(9)
-
-    // Auch leere Eingabe oder '-' liefert 0 Punkte
-    answers.part3[3] = ['']
-    expect(gradeObjective(exam, answers).part3[3].points).toBe(0)
-    answers.part3[3] = ['-']
-    expect(gradeObjective(exam, answers).part3[3].points).toBe(0)
-  })
-})
-
-describe('percentToNote', () => {
-  it('berechnet alle Notengrenzen exakt mit Komma und Bestehensstatus', () => {
+describe('Notenschlüssel (percentToNote)', () => {
+  it('berechnet alle deutschen Hochschulnoten (1,0–5,0) und Bestehensstatus exakt wie in v1', () => {
     expect(percentToNote(100)).toEqual({ note: '1,0', grade: 1.0, passed: true })
     expect(percentToNote(95)).toEqual({ note: '1,0', grade: 1.0, passed: true })
     expect(percentToNote(94.9)).toEqual({ note: '1,3', grade: 1.3, passed: true })
@@ -235,75 +220,232 @@ describe('percentToNote', () => {
   })
 })
 
-describe('parseExamGrades & gradeExam (offline)', () => {
-  it('parst gültige KI-Bewertungen für Teil 1 und Teil 4 und weist falsche Längen ab', () => {
-    const raw = '```json\n' + JSON.stringify({
-      part1: [
-        { points: 2, feedback: 'Perfekter Satz.', sample: '저는 레나예요.' },
-        { points: 1, feedback: 'Partikel fehlt.', sample: '독일 사람이에요.' },
-        { points: 0, feedback: 'Leer.', sample: '학생이에요.' },
-      ],
-      part4: [
-        { points: 2, feedback: 'Richtig.', sample: 'Ich trinke nur Kaffee.' },
-        { points: 1, feedback: '„nur“ fehlt.', sample: 'Ich habe heute Zeit.' },
-      ],
-    }) + '\n```'
+describe('Bewertung (grade.ts)', () => {
+  it('bewertet deterministische Aufgabentypen inkl. Ø, Alternativen, Fehlersuche und DE→KO-Treffer', () => {
+    const copula: ExamTask = { id: 'c1', topic: 'copula', source: 'offline', kind: 'copula', stem: '이것은 바나나', answer: '예요' }
+    expect(gradeDeterministic(copula, ' 예요. ')?.points).toBe(1)
+    expect(gradeDeterministic(copula, '바나나예요')?.points).toBe(1)
+    expect(gradeDeterministic(copula, '이에요')?.points).toBe(0)
 
-    const parsed = parseExamGrades(raw, 3, 2)
-    expect(parsed).not.toBeNull()
-    expect(parsed!.part1.map((x) => x.points)).toEqual([2, 1, 0])
-    expect(parsed!.part4.map((x) => x.points)).toEqual([2, 1])
+    const nullParticle: ExamTask = {
+      id: 'p0',
+      topic: 'particles',
+      source: 'offline',
+      kind: 'particle',
+      before: '저는 ',
+      noun: '오늘',
+      after: ' 학교에 가요.',
+      particle: '∅',
+      answer: 'Ø',
+      accepted: [],
+      explain: 'Ohne Partikel.',
+    }
+    expect(gradeDeterministic(nullParticle, 'Ø')?.points).toBe(1)
+    expect(gradeDeterministic(nullParticle, '-')?.points).toBe(1)
+    expect(gradeDeterministic(nullParticle, 'keine')?.points).toBe(1)
+    expect(gradeDeterministic(nullParticle, '에')?.points).toBe(0)
 
-    expect(parseExamGrades(raw, 2, 2)).toBeNull()
-    expect(parseExamGrades('kein json', 3, 2)).toBeNull()
+    const altParticle: ExamTask = {
+      id: 'p1',
+      topic: 'particles',
+      source: 'offline',
+      kind: 'particle',
+      before: '저는 ',
+      noun: '친구',
+      after: ' 같이 영화를 봐요.',
+      particle: '과/와',
+      answer: '와',
+      accepted: ['하고'],
+      explain: '와 nach Vokal.',
+    }
+    expect(gradeDeterministic(altParticle, '하고')?.points).toBe(1)
+    expect(gradeDeterministic(altParticle, '친구와')?.points).toBe(1)
+    expect(gradeDeterministic(altParticle, '과')?.points).toBe(0)
+
+    const errTask: ExamTask = {
+      id: 'e1',
+      topic: 'errorSpotting',
+      source: 'offline',
+      kind: 'error',
+      tokens: ['저는', '돈을', '없어요'],
+      errorIndex: 1,
+      correction: '돈이',
+      corrected: '저는 돈이 없어요',
+      de: 'Ich habe kein Geld.',
+      explanation: ['없어요 verlangt 이/가.'],
+    }
+    expect(gradeDeterministic(errTask, '1|돈이')?.points).toBe(2)
+    expect(gradeDeterministic(errTask, '1|돈은')?.points).toBe(1)
+    expect(gradeDeterministic(errTask, '0|돈은')?.points).toBe(0)
+
+    const deKo: ExamTask = {
+      id: 'tr1',
+      topic: 'translation',
+      source: 'offline',
+      kind: 'translate',
+      dir: 'de-ko',
+      prompt: 'Ich trinke Kaffee.',
+      sample: '저는 커피를 마셔요.',
+      alternatives: ['커피를 마셔요.'],
+    }
+    expect(gradeDeterministic(deKo, '커피를 마셔요')?.points).toBe(2)
+    expect(gradeDeterministic(deKo, '저는 커피 마셔요')).toBeNull()
+    expect(gradeDeterministic(deKo, '')?.points).toBe(0)
   })
 
-  it('liefert ohne API-Key ein deterministisches Teilergebnis mit aiGraded = false', async () => {
-    const exam: ExamPaper = {
-      id: 'offline-exam',
-      createdAt: 1,
-      part1: [{ q: '이름이 뭐예요?' }],
-      part2: [{ stem: '이것은 바나나', answer: '예요' }],
-      part3: [{ ko: '집{에} 있어요.', accepted: [[]] }],
-      part4: [{ ko: '저는 커피만 마셔요.', de: 'Ich trinke nur Kaffee.' }],
-      glossary: [],
-    }
-    const answers = {
-      part1: ['저는 민수예요.'],
-      part2: ['예요'],
-      part3: [['에']],
-      part4: ['Ich trinke nur Kaffee.'],
-    }
-    const prompt = buildExamGradePrompt(exam, answers)
-    expect(prompt).toContain('저는 민수예요.')
-    expect(prompt).toContain('Ich trinke nur Kaffee.')
+  it('parst KI-Bewertungen robust und klemmt Punktzahlen auf 0..max', () => {
+    const parsed = parseAiGrades(
+      {
+        items: [
+          { id: 't1', points: 5, feedback: 'Super', sample: '저는 민수예요.' },
+          { id: 't2', points: -2, feedback: 'Falsch', sample: 'Ich trinke Kaffee.' },
+          { id: 'unknown', points: 2, feedback: 'Ignorieren' },
+        ],
+      },
+      { t1: 2, t2: 2 },
+    )
+    expect(parsed.size).toBe(2)
+    expect(parsed.get('t1')?.points).toBe(2)
+    expect(parsed.get('t2')?.points).toBe(0)
+  })
 
-    const res = await gradeExam('', exam, answers)
-    expect(res.aiGraded).toBe(false)
-    expect(res.part2Points).toBe(1)
-    expect(res.part3Points).toBe(1)
-    expect(res.maxPoints).toBe(6)
+  it('bewertet offline mit Selbstbewertung (applySelfGrades) und online mit KI', async () => {
+    const paper: ExamPaper = {
+      id: 'p-test',
+      createdAt: 1,
+      profile: 'custom',
+      title: 'Test',
+      topics: ['intro', 'copula', 'translation'],
+      durationMs: 30 * 60_000,
+      aiUsed: false,
+      tasks: [
+        { id: 't1', topic: 'intro', source: 'offline', kind: 'free-ko', q: '이름이 뭐예요?', sample: '저는 민수예요.' },
+        { id: 't2', topic: 'copula', source: 'offline', kind: 'copula', stem: '이것은 책', answer: '이에요' },
+        {
+          id: 't3',
+          topic: 'translation',
+          source: 'offline',
+          kind: 'translate',
+          dir: 'ko-de',
+          prompt: '저는 커피만 마셔요.',
+          sample: 'Ich trinke nur Kaffee.',
+          alternatives: [],
+        },
+      ],
+    }
+    const answers = emptyAnswers(paper)
+    answers.t1 = '저는 레나예요.'
+    answers.t2 = '이에요'
+    answers.t3 = 'Ich trinke nur Kaffee.'
+
+    const offlineRouter: ExamAiRouter = { hasKey: () => false, json: vi.fn() }
+    const offlineRes = await gradeExam(paper, answers, { router: offlineRouter })
+    expect(offlineRes.aiGraded).toBe(false)
+    expect(offlineRes.complete).toBe(false)
+    expect(offlineRes.pending).toBe(2)
+    expect(offlineRes.totalPoints).toBe(1)
+    expect(offlineRes.maxPoints).toBe(5)
+
+    const afterSelf = applySelfGrades(offlineRes, { t1: 2, t3: 2 })
+    expect(afterSelf.complete).toBe(true)
+    expect(afterSelf.pending).toBe(0)
+    expect(afterSelf.totalPoints).toBe(5)
+    expect(afterSelf.note).toBe('1,0')
+
+    // Selbstbewertung nachträglich korrigierbar
+    const revised = applySelfGrades(afterSelf, { t3: 1 })
+    expect(revised.totalPoints).toBe(4)
+    expect(revised.note).toBe('2,0')
+
+    const onlineRouter: ExamAiRouter = {
+      hasKey: () => true,
+      json: vi.fn().mockResolvedValue({
+        model: 'mock',
+        ms: 80,
+        data: {
+          items: [
+            { id: 't1', points: 2, feedback: 'Sehr gut.', sample: '저는 레나예요.' },
+            { id: 't3', points: 2, feedback: 'Richtig.', sample: 'Ich trinke nur Kaffee.' },
+          ],
+        },
+      }),
+    }
+    const aiRes = await gradeExam(paper, answers, { router: onlineRouter })
+    expect(aiRes.aiGraded).toBe(true)
+    expect(aiRes.complete).toBe(true)
+    expect(aiRes.totalPoints).toBe(5)
+    expect(aiRes.note).toBe('1,0')
   })
 })
 
-import { wrongAlternation as _wa, collectPart3Disputes as _cd, applyPart3Review as _ap, gradeObjective as _go } from './grade'
-import { describe as _d, it as _it, expect as _ex } from 'vitest'
-_d('Zweitprüfung Teil 3', () => {
-  _it('erkennt falsche Vokal/Konsonant-Formen selbst', () => {
-    _ex(_wa('는', '동생')).toBe(true)
-    _ex(_wa('은', '동생')).toBe(false)
-    _ex(_wa('가', '수도')).toBe(false)
-    _ex(_wa('을', '친구')).toBe(true)
-    _ex(_wa('에서', '집')).toBe(false)
+describe('Speicherung & Verlauf (storage.ts)', () => {
+  beforeEach(async () => {
+    resetStorageForTests()
+    await initStorage(createMemoryBackend(), null)
   })
-  _it('schickt nur abweichende, formrichtige Antworten zur Prüfung und übernimmt ok', () => {
-    const exam: any = { part1: [], part2: [], part4: [], glossary: [], part3: [{ ko: '제 동생{이} 밥{을} 먹어요.', accepted: [[], []] }, { ko: '한국{의} 수도{는} 서울이에요.', accepted: [[], []] }] }
-    const answers: any = { part1: [], part2: [], part4: [], part3: [['는', '을'], ['의', '가']] }
-    const obj = _go(exam, answers)
-    const d = _cd(exam, obj)
-    _ex(d.map((x) => x.id)).toEqual(['1.1'])
-    _ex(d[0].sentence).toBe('한국의 수도[___] 서울이에요.')
-    const after = _ap(obj, [{ id: '1.1', ok: true, feedback: 'Auch richtig.' }])
-    _ex(after.part3Points).toBe(obj.part3Points + 1)
+
+  afterEach(() => {
+    resetStorageForTests()
+  })
+
+  it('speichert laufende Klausur, Eingabemodus und begrenzt den Verlauf auf 20 Versuche', () => {
+    const paper = buildOfflineExam(resolveExamConfig('custom', { topics: ['copula'], durationMin: 30 }), { rnd: seeded(1) })
+    saveActiveExam({
+      paper,
+      answers: emptyAnswers(paper),
+      flags: ['t1'],
+      startedAt: 1000,
+      durationMs: paper.durationMs,
+      currentIndex: 0,
+    })
+    expect(loadActiveExam()?.paper.id).toBe(paper.id)
+    saveActiveExam(null)
+    expect(loadActiveExam()).toBeNull()
+
+    expect(loadExamInputMode()).toBe('keyboard')
+    saveExamInputMode('write')
+    expect(loadExamInputMode()).toBe('write')
+
+    for (let i = 1; i <= 25; i++) {
+      const attempt: ExamAttempt = {
+        id: `att-${i}`,
+        profile: 'custom',
+        title: `Versuch ${i}`,
+        startedAt: i * 1000,
+        finishedAt: i * 1000 + 500,
+        paper,
+        answers: {},
+        result: {
+          note: '2,0',
+          grade: 2.0,
+          passed: true,
+          items: [],
+          totalPoints: 4,
+          maxPoints: 5,
+          percent: 80,
+          pending: 0,
+          complete: true,
+          aiGraded: false,
+          byTopic: [],
+        },
+      }
+      saveExamAttempt(attempt)
+    }
+
+    const hist = loadExamHistory()
+    expect(hist).toHaveLength(MAX_EXAM_HISTORY)
+    expect(hist[0].id).toBe('att-25')
+
+    updateExamAttempt({ ...hist[0], title: 'Aktualisiert' })
+    expect(loadExamHistory()[0].title).toBe('Aktualisiert')
+
+    deleteExamAttempt('att-25')
+    expect(loadExamHistory()[0].id).toBe('att-24')
+  })
+
+  it('formatiert den Rückwärts-Timer als mm:ss', () => {
+    expect(formatExamTimer(0)).toBe('00:00')
+    expect(formatExamTimer(65_000)).toBe('01:05')
+    expect(formatExamTimer(89 * 60_000 + 42_000)).toBe('89:42')
   })
 })

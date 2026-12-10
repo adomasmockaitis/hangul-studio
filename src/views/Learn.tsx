@@ -1,162 +1,106 @@
-﻿import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, ArrowRight, SlidersHorizontal } from 'lucide-react'
-import { DoneCard } from '../components/DoneCard'
-import { SelectionPicker } from '../components/SelectionPicker'
-import { Sheet } from '../components/ui'
-import { WordCard } from '../components/WordCard'
-import { describeSelection, onPendingLearn, resolveSelection, smartPick, SMART, takePendingLearn, type Selection } from '../lib/selection'
-import { activeOnly } from '../lib/folders'
-import { useApp } from '../store'
-import type { Folder, WordItem } from '../types'
-import { prepareSentences, prepareUpcomingWords } from '../lib/speech'
-import { retrievability } from '../lib/fsrs'
-import { weakWordIds } from '../lib/srs'
+import { lazy, Suspense, type ReactNode } from 'react'
+import { BookA, ChevronRight, Languages, PenLine } from 'lucide-react'
+import { PageHeader, SegmentedControl } from '../components/ui'
+import { navigate, type LearnSection } from '../lib/route'
 
-function shuffle<T>(a: T[]): T[] {
-  const r = [...a]
-  for (let i = r.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    ;[r[i], r[j]] = [r[j], r[i]]
-  }
-  return r
+const PracticeHub = lazy(() => import('./practice/PracticeHub').then((m) => ({ default: m.PracticeHub })))
+const HangulWorkshop = lazy(() => import('./hangul/HangulWorkshop').then((m) => ({ default: m.HangulWorkshop })))
+const GrammarLab = lazy(() => import('./grammar/GrammarLab').then((m) => ({ default: m.GrammarLab })))
+const CoursePath = lazy(() => import('./course/CoursePath').then((m) => ({ default: m.CoursePath })))
+const ExamCenter = lazy(() => import('./exam/ExamCenter').then((m) => ({ default: m.ExamCenter })))
+
+const Loading = () => <div className="py-16 text-center text-sm text-label-2">Lädt …</div>
+
+/** Bereiche unter „Freies Üben“ (#/lernen/frei/<bereich>). */
+const FREE_AREAS: { id: string; title: string; description: string; icon: ReactNode }[] = [
+  {
+    id: 'vokabeln',
+    title: 'Vokabeln & Diktat',
+    description: 'Neue Wörter in 3 Stufen lernen, fällige Wiederholungen, Quiz, Diktat und Verwechslungs-Paare.',
+    icon: <BookA size={22} />,
+  },
+  {
+    id: 'grammatik',
+    title: 'Kontrast-Grammatik & Beugung',
+    description: 'Kontrast-Drills A–G, „Finde den Fehler!“, Satzpaare, Übersetzung, Beugungs-Trainer und Übungsblatt-PDF.',
+    icon: <Languages size={22} />,
+  },
+  {
+    id: 'hangul',
+    title: 'Hangul- & Aussprache-Werkstatt',
+    description: 'Buchstaben nach Sejong-Gruppen, Silben-Baukasten, 받침, Hör-Kontraste und Ausspracheregeln.',
+    icon: <PenLine size={22} />,
+  },
+]
+
+const backToFree = () => navigate('/lernen/frei')
+
+function FreePractice({ area }: { area: string }) {
+  if (area === 'vokabeln') return <PracticeHub onExit={backToFree} />
+  if (area === 'hangul') return <HangulWorkshop onExit={backToFree} />
+  if (area === 'grammatik') return <GrammarLab onExit={backToFree} />
+  return (
+    <div className="grid gap-3">
+      {FREE_AREAS.map((a) => (
+        <button
+          key={a.id}
+          type="button"
+          onClick={() => navigate(`/lernen/frei/${a.id}`)}
+          className="flex min-h-11 w-full items-center gap-4 rounded-2xl border border-separator bg-surface p-4 text-left transition hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">{a.icon}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold text-label">{a.title}</span>
+            <span className="mt-0.5 block text-sm text-label-2">{a.description}</span>
+          </span>
+          <ChevronRight size={18} className="shrink-0 text-label-3" />
+        </button>
+      ))}
+    </div>
+  )
 }
 
-type Sort = 'old' | 'new' | 'random' | 'weak' | 'strong'
-
-/** Wie gut du ein Wort gerade kannst (0–1): Abrufwahrscheinlichkeit beider Richtungen, nie geübt = 0 */
-function mastery(w: WordItem, now: number): number {
-  return (retrievability(w.srs?.deko, now) + retrievability(w.srs?.kode, now)) / 2
-}
-
-/** Reihenfolge einmal festlegen (sonst würde Smart beim Lernen ständig umsortieren) */
-function computeIds(sel: Selection, sort: Sort, words: WordItem[], folders: Folder[], weak: Set<string> = new Set()): string[] {
-  if (sel.mode === 'smart') return smartPick(activeOnly(words, folders), 'both').map((p) => p.word.id)
-  const list = resolveSelection(sel, words, folders, weak)
-  if (sort === 'random') return shuffle(list).map((w) => w.id)
-  if (sort === 'weak' || sort === 'strong') {
-    const now = Date.now()
-    const m = new Map(list.map((w) => [w.id, mastery(w, now)]))
-    const dir = sort === 'weak' ? 1 : -1
-    // gleich gut: mehr Fehler zählt als schwächer
-    return [...list]
-      .sort((a, b) => dir * (m.get(a.id)! - m.get(b.id)!) || dir * (b.stats.wrongCount - a.stats.wrongCount))
-      .map((w) => w.id)
+export function Learn({ section, rest = '' }: { section: LearnSection; rest?: string }) {
+  const area = rest.split('/')[0] ?? ''
+  // Aktive Übungsbereiche bringen ihre eigene Oberfläche mit (inkl. Zurück-Navigation).
+  if (section === 'frei' && area && FREE_AREAS.some((a) => a.id === area)) {
+    return (
+      <div className="mx-auto w-full max-w-4xl">
+        <Suspense fallback={<Loading />}>
+          <FreePractice area={area} />
+        </Suspense>
+      </div>
+    )
   }
-  return list
-    .sort((a, b) => (sort === 'new' ? b.createdAt - a.createdAt : a.createdAt - b.createdAt))
-    .map((w) => w.id)
-}
-
-/**
- * Lernmodus: Karten durchgehen und Schreiben üben. Die Lösung ist sichtbar – deshalb zählt das hier
- * nicht für die Wiederholungsplanung (nur Abfragen tun das), wohl aber für Statistik und Tages-Streak.
- */
-export function Browse({ onDashboard }: { onDashboard: () => void }) {
-  const { words, folders, reviseReview, recordReview, settings, reviewLog } = useApp()
-  // Vorauswahl aus dem Quiz („Falsche im Lernmodus üben“), sonst Smart
-  const [initialSel] = useState<Selection>(() => takePendingLearn() ?? SMART)
-  const [selection, setSelection] = useState<Selection>(initialSel)
-  const [draftSel, setDraftSel] = useState<Selection>(initialSel)
-  const [picker, setPicker] = useState(false)
-  const [sort, setSort] = useState<Sort>('old')
-  const [ids, setIds] = useState<string[]>(() => computeIds(initialSel, 'old', words, folders, weakWordIds(reviewLog, words)))
-  const [idx, setIdx] = useState(0)
-  const [done, setDone] = useState(false)
-
-  const list = useMemo(() => {
-    const byId = new Map(words.map((w) => [w.id, w]))
-    return ids.map((id) => byId.get(id)).filter((w): w is WordItem => !!w)
-  }, [ids, words])
-
-  const apply = (sel: Selection, s: Sort) => {
-    setSelection(sel)
-    setSort(s)
-    setIds(computeIds(sel, s, words, folders, weakWordIds(reviewLog, words)))
-    setIdx(0)
-    setDone(false)
-  }
-  // Vorauswahl von außen (z. B. „Falsche im Lernmodus üben“), auch wenn der Lernmodus schon offen ist
-  const [incoming, setIncoming] = useState<Selection | null>(null)
-  useEffect(() => onPendingLearn(() => setIncoming(takePendingLearn())), [])
-  useEffect(() => {
-    if (!incoming) return
-    setDraftSel(incoming)
-    apply(incoming, sort)
-    setIncoming(null)
-    // nur wenn eine neue Vorauswahl kommt
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [incoming])
-
-  const i = Math.min(idx, Math.max(0, list.length - 1))
-  const word = list[i]
-  useEffect(() => {
-    const next = list.slice(i, i + 4)
-    prepareUpcomingWords(next)
-    prepareSentences(next.flatMap((w) => [
-      ...(w.examples ?? []).map((e) => e.ko),
-      ...settings.activeConjugations.map((k) => w.conjugations?.[k]).filter((f): f is string => !!f),
-    ]))
-    // nur beim Weiterblättern
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [i, list.length])
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-2">
-        <button className="btn-soft max-w-full" onClick={() => { setDraftSel(selection); setPicker(true) }}>
-          <SlidersHorizontal size={16} /> <span className="truncate">Auswahl: {describeSelection(selection, folders)}</span>
-        </button>
-        {selection.mode !== 'smart' && (
-          <select className="input !w-auto" aria-label="Reihenfolge" value={sort} onChange={(e) => apply(selection, e.target.value as Sort)}>
-            <option value="old">Älteste zuerst</option>
-            <option value="new">Neueste zuerst</option>
-            <option value="random">Zufällig</option>
-            <option value="weak">Schwächste zuerst</option>
-            <option value="strong">Stärkste zuerst</option>
-          </select>
-        )}
-        <div className="ml-auto flex items-center gap-2">
-          <button className="btn-soft" aria-label="Vorheriges Wort" disabled={i === 0} onClick={() => setIdx(i - 1)}><ArrowLeft size={16} /></button>
-          <span className="min-w-14 text-center text-sm tabular-nums text-label-2">{list.length ? i + 1 : 0} / {list.length}</span>
-          <button className="btn-soft" aria-label="Nächstes Wort" disabled={i >= list.length - 1} onClick={() => setIdx(i + 1)}><ArrowRight size={16} /></button>
-        </div>
-      </div>
-
-      <Sheet open={picker} onClose={() => setPicker(false)} title="Was möchtest du lernen?">
-        <SelectionPicker
-          value={draftSel}
-          onChange={setDraftSel}
-          words={words}
-          folders={folders}
-          smartNote="Bis zu 20 Karten: zuerst fällige Wörter, die du am ehesten vergisst, dann neue."
-        />
-        <div className="mt-5 flex justify-end gap-2">
-          <button className="btn-soft" onClick={() => setPicker(false)}>Abbrechen</button>
-          <button className="btn-primary" onClick={() => { apply(draftSel, sort); setPicker(false) }}>Übernehmen</button>
-        </div>
-      </Sheet>
-
-      {done ? (
-        <DoneCard
-          text={`Du bist alle ${list.length} Karten durchgegangen.`}
-          onDashboard={onDashboard}
-          onRepeat={() => { setIdx(0); setDone(false) }}
-        />
-      ) : word ? (
-        <WordCard
-          key={word.id}
-          word={word}
-          mode="browse"
-          onResult={(c) => recordReview(word.id, c)}
-          onRevise={(c) => reviseReview(word.id, c)}
-          onNext={i < list.length - 1 ? () => setIdx(i + 1) : () => setDone(true)}
-          nextLabel={i < list.length - 1 ? 'Nächstes Wort' : 'Abschließen'}
-        />
+    <div className="mx-auto w-full max-w-3xl">
+      <PageHeader
+        title="Lernen"
+        subtitle="Kurs-Pfad, gezieltes Training und Klausur-Simulation"
+        below={
+          <SegmentedControl<LearnSection>
+            label="Lernbereich"
+            value={section}
+            onChange={(next) => navigate(`/lernen/${next}`)}
+            fullWidth
+            options={[
+              { value: 'kurs', label: 'Kurs-Pfad' },
+              { value: 'frei', label: 'Freies Üben' },
+              { value: 'klausur', label: 'Klausur' },
+            ]}
+          />
+        }
+      />
+      <Suspense fallback={<Loading />}>
+      {section === 'frei' ? (
+        <FreePractice area="" />
+      ) : section === 'kurs' ? (
+        <CoursePath />
       ) : (
-        <div className="card p-8 text-center text-label-2">
-          {selection.mode === 'smart' ? 'Gerade ist nichts fällig – wähle Ordner, Tags oder einzelne Wörter.' : 'Keine Wörter in dieser Auswahl.'}
-        </div>
+        <ExamCenter />
       )}
+      </Suspense>
     </div>
   )
 }

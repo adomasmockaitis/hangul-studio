@@ -43,7 +43,7 @@ describe('Abgleich der Aufnahmen', () => {
     const remote = memoryAudioRemote()
     const a = device(remote)
     const b = device(remote)
-    // gleiche Paket-Zuordnung erzwingen: zwei Schlüssel im selben Paket finden
+    // Gleiche Paket-Zuordnung erzwingen: zwei Schlüssel im selben Paket finden
     const keys: string[] = []
     for (let i = 0; keys.length < 2; i++) {
       const k = `gemini|Kore|ko|w${i}`

@@ -1,12 +1,18 @@
-import { describe, expect, it } from 'vitest'
-import {
-  ClipQueue, TTS_BACKGROUND_LIMIT, TTS_DAILY_LIMIT, canUseTts, clipKey, countTts, memoryClipStore, pickSystemVoice, pickVoiceModels,
-  produceClip, type Clip, type Generator, type Raw,
-} from './clips'
-import { isWordLike, shortGerman } from '../speech'
-import { analyzeSlow, collapseRepeat, isVerbatim, slowLengthOk, stepText } from '../lab/liveTts'
-import { attemptsFor, closeEnough, shouldSyncKey } from './clips'
+import { afterEach, describe, expect, it } from 'vitest'
+import { EXCLUDED_MODELS } from '../aiModels'
+import { AiRouter, aiRouter } from '../aiRouter'
+import { configureSpeech, isWordLike, shortGerman } from '../speech'
+import { playSound } from '../sounds'
 import { memoryAudioRemote, packOf, removeRemote } from './audioSync'
+import {
+  ClipQueue, TTS_BACKGROUND_LIMIT, TTS_DAILY_LIMIT, attemptsFor, canUseTts, clipKey, closeEnough,
+  countTts, memoryClipStore, pickSystemVoice, pickVoiceModels, produceClip, shouldSyncKey,
+  type Clip, type Generator, type Raw,
+} from './clips'
+import { pcmToWav } from './geminiAudio'
+import { LIVE_WS_CONSTRAINED, LiveSession, liveWsUrl, verifyAudioLive, verifyAudioRest } from './liveTts'
+import { analyzeSlow, bytesToBase64, collapseRepeat, isVerbatim, slowLengthOk, stepText } from './ttsText'
+import { configureGeminiVoice, geminiVoiceActive, resetLiveSession, setAudioRemote } from './voice'
 
 const RATE = 24000
 /** Ton, der sauber ausklingt (letzte 50 ms Stille) */
@@ -36,6 +42,56 @@ function fake(seq: (Raw | null)[], heard: (string | null)[] = [], tts?: (Raw & {
   return g
 }
 
+interface MockSocketHandle {
+  readonly url: string
+  sent: Record<string, unknown>[]
+  emitJson(obj: unknown): void
+}
+
+/** Fake-WebSocket für Node-Tests von LiveSession und verifyAudioLive */
+function createMockWebSocketClass(onMessageSent: (ws: MockSocketHandle, payload: Record<string, unknown>) => void) {
+  const created: MockSocketHandle[] = []
+  class MockSocket implements MockSocketHandle {
+    static readonly OPEN = 1
+    static readonly CLOSED = 3
+    readonly url: string
+    readyState = 0
+    sent: Record<string, unknown>[] = []
+    onopen: (() => void) | null = null
+    onmessage: ((ev: { data: unknown }) => void) | null = null
+    onerror: (() => void) | null = null
+    onclose: ((ev: { code: number; reason: string }) => void) | null = null
+
+    constructor(url: string) {
+      this.url = url
+      created.push(this)
+      queueMicrotask(() => {
+        this.readyState = 1
+        this.onopen?.()
+      })
+    }
+    send(raw: string) {
+      const parsed = JSON.parse(raw) as Record<string, unknown>
+      this.sent.push(parsed)
+      onMessageSent(this, parsed)
+    }
+    emitJson(obj: unknown) {
+      this.onmessage?.({ data: JSON.stringify(obj) })
+    }
+    close() {
+      this.readyState = 3
+    }
+  }
+  return { WS: MockSocket as unknown as typeof WebSocket, created }
+}
+
+afterEach(() => {
+  resetLiveSession()
+  configureGeminiVoice({ enabled: false, voice: 'Kore' })
+  setAudioRemote('account', null)
+  aiRouter.setApiKey('')
+})
+
 describe('Erzeugungs-Kette', () => {
   it('nimmt die erste saubere Aufnahme', async () => {
     const g = fake([clean()], ['감사합니다'])
@@ -56,11 +112,11 @@ describe('Erzeugungs-Kette', () => {
     expect(r.clip).not.toBeNull()
   })
   it('nach 3 Fehlversuchen das TTS-Modell (gleiche Stimme), sonst nichts', async () => {
-    const g = fake([cut(), cut(), cut()], [], { ...clean(), model: 'gemini-3.8-pro-tts' })
+    const g = fake([cut(), cut(), cut()], [], { ...clean(), model: 'gemini-3.8-flash-tts' })
     const r = await produceClip('감사합니다', g)
     expect(r.clip?.via).toBe('tts')
     expect(r.clip?.voice).toBe('Charon')
-    expect(r.clip?.model).toBe('gemini-3.8-pro-tts')
+    expect(r.clip?.model).toBe('gemini-3.8-flash-tts')
     expect(g.liveCalls).toBe(3)
     const none = await produceClip('감사합니다', fake([null, null, null], [], null))
     expect(none.clip).toBeNull()
@@ -69,14 +125,12 @@ describe('Erzeugungs-Kette', () => {
 })
 
 describe('Gegenprüfung und Versuche', () => {
-  it('entfernt den doppelten Satzanfang nach Pausen (echte Fälle aus dem Testlabor)', () => {
+  it('entfernt den doppelten Satzanfang nach Pausen', () => {
     expect(collapseRepeat('언니는 영어를 잘하지만언니는 영어를 잘하지만 저는 못해요.')).toBe('언니는 영어를 잘하지만 저는 못해요.')
     expect(collapseRepeat('어제 친구랑 같이어제 친구랑 같이 한국 식당에 가서 비빔밥을 먹었는데 정말 맛있었어요.')).toBe('어제 친구랑 같이 한국 식당에 가서 비빔밥을 먹었는데 정말 맛있었어요.')
     expect(collapseRepeat('Morgen fahre ich mit meinerMorgen fahre ich mit meiner Familie ans Meer.')).toBe('Morgen fahre ich mit meiner Familie ans Meer.')
-    // echte Wiederholungen im Satz bleiben
     expect(collapseRepeat('감사합니다')).toBe('감사합니다')
     expect(collapseRepeat('하하 웃어요.')).toBe('하하 웃어요.')
-    // Prüfung: Satz mit echter Wiederholung bleibt richtig, doppelter Anfang wird toleriert
     expect(isVerbatim('좋아요 좋아요.', '좋아요 좋아요.')).toBe(true)
     expect(isVerbatim('언니는 영어를 잘하지만 저는 못해요.', '언니는 영어를 잘하지만언니는 영어를 잘하지만 저는 못해요.')).toBe(true)
     expect(isVerbatim('언니는 영어를 잘하지만 저는 못해요.', '언니는 영어를')).toBe(false)
@@ -94,7 +148,6 @@ describe('Gegenprüfung und Versuche', () => {
 
 describe('Sätze: tolerante Prüfung, nur lokal, Vorrang', () => {
   it('nimmt kleine Abweichungen bei Sätzen an, aber keine fehlenden Enden und nichts bei Wörtern', () => {
-    // echte Fälle aus dem Testlabor
     expect(closeEnough('저는 TU 다름슈타트에서 심리학을 공부해요.', '저는 튀다름슈타트에서 심리학을 공부해요.')).toBe(true)
     expect(closeEnough('선생님이 학생들에게 숙제를 내 주셨어요.', '선생님이 학생들에게 숙제를선생님이 학생들에게 숙제를 내주셨어요.')).toBe(true)
     expect(closeEnough('저는 매일 아침 커피를 마셔요.', '저는 매일 아침 커피를')).toBe(false)
@@ -135,8 +188,10 @@ describe('Sätze: tolerante Prüfung, nur lokal, Vorrang', () => {
 })
 
 describe('Modellwahl', () => {
-  it('findet Live-, Prüf- und TTS-Modell in der Modellliste', () => {
+  it('findet Live-, Prüf- und TTS-Modell und ignoriert ausgeschlossene Modelle', () => {
+    const excludedLive = EXCLUDED_MODELS.find((id) => id.includes('live'))!
     const m = pickVoiceModels([
+      { id: excludedLive, methods: ['bidiGenerateContent'] },
       { id: 'gemini-3.1-flash-lite', methods: ['generateContent'] },
       { id: 'gemini-3.5-live', methods: ['bidiGenerateContent'] },
       { id: 'gemini-3.8-live', methods: ['bidiGenerateContent'] },
@@ -147,8 +202,11 @@ describe('Modellwahl', () => {
       { id: 'gemini-3.5-flash-lite-tts', methods: ['generateContent'] },
       { id: 'gemini-3.5-flash-tts', methods: ['generateContent'] },
     ])
-    // alle TTS-Modelle, bestes zuerst: neuere Generation vor älterer, innerhalb einer Generation pro vor flash vor flash-lite
-    expect(m).toEqual({ live: 'gemini-3.8-live', check: 'gemini-3.5-transcribe-live', tts: ['gemini-3.8-pro-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.5-flash-tts', 'gemini-3.5-flash-lite-tts'] })
+    expect(m).toEqual({
+      live: 'gemini-3.8-live',
+      check: 'gemini-3.5-transcribe-live',
+      tts: ['gemini-3.8-pro-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.5-flash-tts', 'gemini-3.5-flash-lite-tts'],
+    })
     expect(pickVoiceModels([{ id: 'gemini-3.1-flash-lite', methods: ['generateContent'] }])).toBeNull()
   })
 })
@@ -156,12 +214,12 @@ describe('Modellwahl', () => {
 describe('Tageszähler TTS-Modelle', () => {
   it('zählt je Modell, lässt im Hintergrund Reserve und beginnt jeden Tag neu', () => {
     const day1 = Date.UTC(2026, 10, 17, 10)
-    const A = 'gemini-3.8-pro-tts'
+    const A = 'gemini-3.8-flash-tts'
     let q = null as ReturnType<typeof countTts> | null
     for (let i = 0; i < TTS_BACKGROUND_LIMIT; i++) q = countTts(q, A, day1)
     expect(canUseTts(q, A, true, day1)).toBe(false)
     expect(canUseTts(q, A, false, day1)).toBe(true)
-    expect(canUseTts(q, 'gemini-3.8-flash-tts', true, day1)).toBe(true) // anderes Modell, eigenes Kontingent
+    expect(canUseTts(q, 'gemini-3.8-flash-lite-tts', true, day1)).toBe(true)
     for (let i = TTS_BACKGROUND_LIMIT; i < TTS_DAILY_LIMIT; i++) q = countTts(q, A, day1)
     expect(canUseTts(q, A, false, day1)).toBe(false)
     expect(canUseTts(q, A, false, day1 + 86_400_000)).toBe(true)
@@ -244,5 +302,95 @@ describe('Langsam natürlich: Prüfung', () => {
     expect(analyzeSlow([tone(450)], rate, '학생').reason).toBe('zu schnell')
     expect(analyzeSlow([tone(400), silence(300), tone(400)], rate, '학생').reason).toBe('Silben getrennt')
     expect(analyzeSlow([tone(900), silence(300), tone(700)], rate, '학교에 가요').ok).toBe(true)
+  })
+})
+
+describe('v2-Integration: Ephemeral Token, decodeGeminiAudio, aiRouter, Node-Schutz', () => {
+  it('liveWsUrl nutzt den Constrained-Endpunkt mit access_token ohne API-Key', () => {
+    const url = liveWsUrl('auth_tokens/ephemeral-abc')
+    const parsed = new URL(url)
+    expect(url.startsWith(`${LIVE_WS_CONSTRAINED}?access_token=`)).toBe(true)
+    expect(parsed.searchParams.get('access_token')).toBe('auth_tokens/ephemeral-abc')
+    expect(parsed.searchParams.has('key')).toBe(false)
+  })
+
+  it('LiveSession verbindet per Ephemeral Token und dekodiert WAV und rohes L16-PCM', async () => {
+    const rawSamples = new Int16Array([100, -200, 300, -400])
+    const wavSamples = new Int16Array([500, -600])
+    const wavB64 = bytesToBase64(pcmToWav({ samples: wavSamples, sampleRate: 24000, channels: 1 }))
+    const rawB64 = bytesToBase64(new Uint8Array(rawSamples.buffer))
+
+    const { WS, created } = createMockWebSocketClass((ws, payload) => {
+      if ('setup' in payload) {
+        ws.emitJson({ setupComplete: {} })
+      } else if ('clientContent' in payload) {
+        ws.emitJson({
+          serverContent: {
+            modelTurn: {
+              parts: [
+                { text: 'internal thinking text' },
+                { inlineData: { mimeType: 'audio/L16;codec=pcm;rate=24000', data: rawB64 } },
+                { inlineData: { mimeType: 'audio/wav', data: wavB64 } },
+              ],
+            },
+            outputTranscription: { text: '안녕하세요' },
+            turnComplete: true,
+          },
+        })
+      }
+    })
+
+    const session = new LiveSession('gemini-3.8-live', 'Kore', undefined, {
+      createToken: async () => 'auth_tokens/tok-1',
+      WebSocketImpl: WS,
+    })
+    await session.open(2000)
+    expect(created[0].url).toBe(liveWsUrl('auth_tokens/tok-1'))
+
+    const res = await session.speak('안녕하세요', 2000)
+    session.close()
+    expect(res.error).toBeUndefined()
+    expect(res.verbatim).toBe(true)
+    expect(res.pcm.length).toBe(2)
+    expect(Array.from(res.pcm[0])).toEqual(Array.from(rawSamples))
+    expect(Array.from(res.pcm[1])).toEqual(Array.from(wavSamples))
+  })
+
+  it('verifyAudioLive und verifyAudioRest prüfen über Token bzw. aiRouter.transcribe', async () => {
+    const { WS, created } = createMockWebSocketClass((ws, payload) => {
+      if ('setup' in payload) ws.emitJson({ setupComplete: {} })
+      else if ('realtimeInput' in payload && (payload.realtimeInput as { audioStreamEnd?: boolean }).audioStreamEnd) {
+        ws.emitJson({ serverContent: { inputTranscription: { text: '감사합니다' }, turnComplete: true } })
+      }
+    })
+    const liveHeard = await verifyAudioLive([new Int16Array(480)], 24000, {
+      createToken: async () => 'auth_tokens/tok-verify',
+      WebSocketImpl: WS,
+    })
+    expect(created[0].url).toBe(liveWsUrl('auth_tokens/tok-verify'))
+    expect(liveHeard).toBe('감사합니다')
+
+    const router = new AiRouter({
+      fetch: (async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '학교' }] } }] }), { status: 200 })) as typeof fetch,
+      store: null,
+    })
+    router.setApiKey('TEST-KEY')
+    expect(await verifyAudioRest([new Int16Array(480)], 24000, router)).toBe('학교')
+  })
+
+  it('configureGeminiVoice und speech/sounds laufen gefahrlos in Node', () => {
+    configureSpeech({
+      source: 'gemini',
+      geminiVoice: 'Kore',
+      systemVoiceKo: '',
+      systemVoiceDe: '',
+      speechMode: 'both',
+      slowMode: 'gemini',
+    })
+    expect(geminiVoiceActive()).toBe(false)
+    aiRouter.setApiKey('TEST-KEY')
+    expect(geminiVoiceActive()).toBe(true)
+    setAudioRemote('account', memoryAudioRemote('acc-1'))
+    expect(() => playSound('success')).not.toThrow()
   })
 })

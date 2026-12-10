@@ -48,13 +48,17 @@ describe('Gemeinsamer Abgleich (Drive und Konto)', () => {
     expect(keys(account.data)).toEqual(keys(local))
   })
 
-  it('nimmt den API-Key nur mit, wenn eingeschaltet', async () => {
+  it('überträgt den API-Key nie über den Sync-Stand (weder rein noch raus)', async () => {
     const remote = memoryRemote(payload({ settings: { geminiApiKey: 'remote-key' }, settingsUpdatedAt: 9 }))
-    let local = payload({ settings: {}, settingsUpdatedAt: 1 })
+    let local = payload({ settings: { geminiApiKey: 'local-key', theme: 'dark' }, settingsUpdatedAt: 10 })
     await syncWithRemote({ remote, getLocal: () => local, applyLocal: (m) => (local = m) })
-    expect(local.settings.geminiApiKey).toBeUndefined()
-    await syncWithRemote({ remote: memoryRemote(payload({ settings: { geminiApiKey: 'remote-key' }, settingsUpdatedAt: 9 })), includeApiKey: true, getLocal: () => local, applyLocal: (m) => (local = m) })
-    expect(local.settings.geminiApiKey).toBe('remote-key')
+    expect(local.settings.geminiApiKey).toBe('local-key')
+    expect(remote.data?.settings.geminiApiKey).toBeUndefined()
+    expect(remote.data?.settings.theme).toBe('dark')
+    // zweiter Abgleich ohne Änderung lädt nichts erneut hoch
+    const saves = remote.saves
+    await syncWithRemote({ remote, getLocal: () => local, applyLocal: (m) => (local = m) })
+    expect(remote.saves).toBe(saves)
   })
 
   it('teilt große Stände in Stücke und setzt sie verlustfrei zusammen', () => {

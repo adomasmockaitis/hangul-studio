@@ -39,14 +39,14 @@ export function germanMeanings(german: string): string[] {
 
 const ko = (s: string) => s.normalize('NFC').replace(/\s+/g, '').trim()
 
+/** Alle Doppelungen innerhalb des Wörterbuchs (für die einmalige Prüfung bestehender Wörter) */
+export const findDictDuplicates = (dict: DupEntry[]) => findDuplicates(dict, [], true)
+
 /**
  * Gruppen mit gleicher Bedeutung. Nur Gruppen mit mindestens einem Scan-Eintrag werden gemeldet
  * (Doppelungen nur im Wörterbuch betreffen diesen Upload nicht). Klammerzusätze unterscheiden:
  * „Haus (Gebäude)“ und „Haus (Zuhause)“ gelten als verschieden.
  */
-/** Alle Doppelungen innerhalb des Wörterbuchs (für die einmalige Prüfung bestehender Wörter) */
-export const findDictDuplicates = (dict: DupEntry[]) => findDuplicates(dict, [], true)
-
 export function findDuplicates(scan: DupEntry[], dict: DupEntry[], any = false): DupGroup[] {
   const all = [...scan, ...dict]
   const groups: DupGroup[] = []
@@ -54,10 +54,12 @@ export function findDuplicates(scan: DupEntry[], dict: DupEntry[], any = false):
 
   // gleiches Deutsch, verschiedenes Koreanisch
   const byGerman = new Map<string, DupEntry[]>()
-  for (const e of all) for (const m of germanMeanings(e.german)) {
-    const list = byGerman.get(m) ?? []
-    if (!list.includes(e)) list.push(e)
-    byGerman.set(m, list)
+  for (const e of all) {
+    for (const m of germanMeanings(e.german)) {
+      const list = byGerman.get(m) ?? []
+      if (!list.includes(e)) list.push(e)
+      byGerman.set(m, list)
+    }
   }
   for (const [m, list] of byGerman) {
     const distinct = new Map<string, DupEntry>()

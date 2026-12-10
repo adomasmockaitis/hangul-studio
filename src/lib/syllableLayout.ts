@@ -1,4 +1,4 @@
-﻿import { expandJamo, isSyllable, splitSyllable } from './hangul'
+import { expandJamo, isSyllable, splitSyllable } from './hangul'
 import { JAMO_STROKES, type Pt, type Stroke } from './strokes'
 
 /** Ein Strich, bereits an seine Position im Silbenblock (100x100) gesetzt */
@@ -29,7 +29,9 @@ function split(box: Box, n: number): Box[] {
 
 function put(jamo: string, box: Box): Stroke[] {
   const [bx, by, bw, bh] = box
-  return (JAMO_STROKES[jamo] ?? []).map((s) => s.map(([x, y]) => [Math.round((bx + (x * bw) / 100) * 10) / 10, Math.round((by + (y * bh) / 100) * 10) / 10] as Pt))
+  return (JAMO_STROKES[jamo] ?? []).map((s) =>
+    s.map(([x, y]) => [Math.round((bx + (x * bw) / 100) * 10) / 10, Math.round((by + (y * bh) / 100) * 10) / 10] as Pt),
+  )
 }
 
 /**
@@ -43,7 +45,7 @@ export function layoutSyllable(ch: string): SyllableLayout | null {
       : null
   }
   const [L, V, T] = splitSyllable(ch)
-  const hasT = !!T
+  const hasT = Boolean(T)
   const vParts = expandJamo(V)
   const hs = vParts.filter((p) => HORIZONTAL.has(p))
   const vs = vParts.filter((p) => !HORIZONTAL.has(p))
@@ -80,13 +82,17 @@ export function layoutSyllable(ch: string): SyllableLayout | null {
   }
 
   const parts: { jamo: string; box: Box }[] = []
-  split(lBox, expandJamo(L).length).forEach((b, i) => parts.push({ jamo: expandJamo(L)[i], box: b }))
+  const lParts = expandJamo(L)
+  split(lBox, lParts.length).forEach((b, i) => parts.push({ jamo: lParts[i], box: b }))
   parts.push(...vowelBoxes)
-  if (hasT) split(tBox, expandJamo(T).length).forEach((b, i) => parts.push({ jamo: expandJamo(T)[i], box: b }))
+  if (T) {
+    const tParts = expandJamo(T)
+    split(tBox, tParts.length).forEach((b, i) => parts.push({ jamo: tParts[i], box: b }))
+  }
 
   const strokes: PlacedStroke[] = []
   parts.forEach((p, jamoIndex) => {
     put(p.jamo, p.box).forEach((pts, strokeIndex) => strokes.push({ jamo: p.jamo, jamoIndex, strokeIndex, pts }))
   })
-  return { char: ch, jamo: [L, V, T].filter(Boolean), strokes }
+  return { char: ch, jamo: [L, V, T].filter((x): x is string => Boolean(x)), strokes }
 }

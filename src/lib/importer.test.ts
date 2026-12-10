@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { buildTranslatePrompt, fillTranslations, guessWordType, missingJobs, parseGoogle, parseLooseText, parseTranslations } from './importer'
+import {
+  buildTranslatePrompt,
+  fillTranslations,
+  guessWordType,
+  missingJobs,
+  parseGoogle,
+  parseLooseText,
+  parseTable,
+  parseTags,
+  parseTranslations,
+} from './importer'
 
 describe('Wortart ohne KI', () => {
   it('바다 ist kein Verb mehr', () => {
@@ -33,6 +43,48 @@ describe('Freie Zeilen (z. B. aus der Texterkennung)', () => {
   it('überspringt doppelte und überlange Zeilen', () => {
     const r = parseLooseText(['학교 Schule', '학교 Schule', '저는 오늘 친구와 같이 학교에 가서 한국어를 공부했어요 정말 재미있었어요'].join('\n'))
     expect(r).toHaveLength(1)
+  })
+})
+
+describe('Tags und Tabellen (CSV/TSV)', () => {
+  it('normalisiert und dedupliziert Tags', () => {
+    expect(parseTags('Alltag, #Verb; Schule  alltag')).toEqual(['#Alltag', '#Verb', '#Schule', '#alltag'])
+    expect(parseTags('')).toEqual([])
+  })
+
+  it('parst Semikolon-CSV mit Header und Beugungen', () => {
+    const csv = [
+      '\uFEFFkorean;german;pronunciation;wordType;tags;presentPolite;presentFormal;pastPolite;futurePolite',
+      '먹다;essen;[먹따];verb;#Verb #Alltag;먹어요;먹습니다;먹었어요;먹을 거예요',
+      '학교;Schule;;noun;#Ort;;;;',
+    ].join('\n')
+    expect(parseTable(csv)).toEqual([
+      {
+        korean: '먹다',
+        german: 'essen',
+        pronunciation: '[먹따]',
+        wordType: 'verb',
+        tags: ['#Verb', '#Alltag'],
+        conjugations: {
+          presentPolite: '먹어요',
+          presentFormal: '먹습니다',
+          pastPolite: '먹었어요',
+          futurePolite: '먹을 거예요',
+        },
+      },
+      {
+        korean: '학교',
+        german: 'Schule',
+        pronunciation: undefined,
+        wordType: 'noun',
+        tags: ['#Ort'],
+        conjugations: undefined,
+      },
+    ])
+  })
+
+  it('gibt bei freien Zeilen ohne Trennzeichen [] zurück', () => {
+    expect(parseTable('학교 Schule\n물 Wasser')).toEqual([])
   })
 })
 

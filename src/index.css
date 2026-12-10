@@ -1,46 +1,41 @@
-﻿@import "tailwindcss";
+@import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
-/* Handy quer: wenig Höhe – eigenes Layout (Wort links, großes Zeichenfeld rechts) */
 @custom-variant landscape-phone (@media (orientation: landscape) and (max-height: 540px));
 
 /*
- * Design-Tokens nach Apple Human Interface Guidelines.
- * Farben: text-label, text-label-2 …, bg-page, bg-surface, bg-fill-1…4, border-separator, text-blue, bg-green …
- * Die Werte für den Dunkelmodus stehen unten in `.dark` – in den Komponenten ist KEIN `dark:` für Farben nötig.
- * Schrift: Die Tailwind-Größen sind auf die HIG-Skala gelegt:
- *   text-xs 13 (Footnote) · text-sm 15 (Subhead) · text-base 17 (Body) · text-lg 20 (Title 3)
- *   text-xl 22 (Title 2) · text-2xl 28 (Title 1) · text-3xl 34 (Large Title) · text-caption 12
+ * Apple HIG Calm Design-Tokens (Tailwind CSS 4).
+ * Alle Tokens sind als Tailwind-Klassen (bg-*, text-*, border-*, ring-*) nutzbar.
+ * Dunkelmodus-Werte überschreiben die CSS-Variablen unter `.dark`.
  */
 @theme {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+  --font-ko: "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+
+  /* Flächen (Hellmodus: warmes Off-White, matte Karten) */
+  --color-page: #f7f6f2;
+  --color-surface: #ffffff;
+  --color-surface-2: #efeee9;
+  --color-paper: #fbf7f0;
 
   /* Text */
   --color-label: #1c1c1e;
-  --color-label-2: rgb(60 60 67 / 0.66);
+  --color-label-2: rgb(60 60 67 / 0.68);
   --color-label-3: rgb(60 60 67 / 0.46);
-  --color-label-4: rgb(60 60 67 / 0.18);
+  --color-separator: rgb(60 60 67 / 0.14);
 
-  /* Flächen */
-  --color-page: #f2f2f7;
-  --color-surface: #ffffff;
-  --color-surface-2: #f2f2f7;
+  /* Füllungen & Akzente */
   --color-fill-1: rgb(120 120 128 / 0.2);
-  --color-fill-2: rgb(120 120 128 / 0.16);
-  --color-fill-3: rgb(120 120 128 / 0.12);
-  --color-fill-4: rgb(120 120 128 / 0.08);
-  --color-separator: rgb(60 60 67 / 0.13);
+  --color-fill-2: rgb(120 120 128 / 0.15);
+  --color-fill-3: rgb(120 120 128 / 0.1);
+  --color-fill-4: rgb(120 120 128 / 0.06);
 
-  /* Systemfarben */
-  --color-blue: #007aff;
-  --color-green: #34c759;
-  --color-red: #ff3b30;
-  --color-orange: #ff9500;
-  --color-yellow: #ffcc00;
-  --color-purple: #af52de;
-  --color-indigo: #5856d6;
-  --color-accent: var(--color-blue);
+  --color-accent: #0071e3;
+  --color-accent-soft: rgb(0 113 227 / 0.12);
+  --color-success: #248a3d;
+  --color-danger: #d70015;
+  --color-warning: #c96a00;
 
-  /* Schriftgrößen (HIG) */
+  /* HIG-Schriftgrößen */
   --text-caption: 0.75rem;
   --text-caption--line-height: 1rem;
   --text-xs: 0.8125rem;
@@ -48,54 +43,59 @@
   --text-sm: 0.9375rem;
   --text-sm--line-height: 1.25rem;
   --text-base: 1.0625rem;
-  --text-base--line-height: 1.375rem;
+  --text-base--line-height: 1.4375rem;
   --text-lg: 1.25rem;
-  --text-lg--line-height: 1.5625rem;
+  --text-lg--line-height: 1.625rem;
   --text-xl: 1.375rem;
   --text-xl--line-height: 1.75rem;
   --text-2xl: 1.75rem;
   --text-2xl--line-height: 2.125rem;
   --text-3xl: 2.125rem;
-  --text-3xl--line-height: 2.5625rem;
+  --text-3xl--line-height: 2.5rem;
 }
 
 :root {
   color-scheme: light;
-  --glass-tint: rgb(255 255 255 / 0.62);
-  --glass-edge: rgb(255 255 255 / 0.7);
-  --glass-shadow: 0 10px 34px rgb(0 0 0 / 0.12), 0 1px 3px rgb(0 0 0 / 0.06);
-  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 16px rgb(0 0 0 / 0.04);
-  /* Platz, den die schwebende Tableiste unten belegt (Leiste + Abstand) */
+  --glass-tint: rgb(255 255 255 / 0.72);
+  --glass-edge: rgb(60 60 67 / 0.12);
+  --glass-shadow: 0 10px 30px rgb(0 0 0 / 0.09), 0 1px 3px rgb(0 0 0 / 0.05);
+  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 3px 12px rgb(0 0 0 / 0.03);
   --tabbar-space: calc(4.25rem + max(0.75rem, env(safe-area-inset-bottom)));
 }
+
 .dark {
   color-scheme: dark;
-  --color-label: #f5f5f7;
+  --color-page: #111214;
+  --color-surface: #1c1d21;
+  --color-surface-2: #25272d;
+  --color-paper: #1b1916;
+
+  --color-label: #ededf0;
   --color-label-2: rgb(235 235 245 / 0.66);
   --color-label-3: rgb(235 235 245 / 0.44);
-  --color-label-4: rgb(235 235 245 / 0.18);
-  --color-page: #000000;
-  --color-surface: #1c1c1e;
-  --color-surface-2: #2c2c2e;
-  --color-fill-1: rgb(120 120 128 / 0.36);
-  --color-fill-2: rgb(120 120 128 / 0.32);
-  --color-fill-3: rgb(120 120 128 / 0.24);
-  --color-fill-4: rgb(120 120 128 / 0.18);
-  --color-separator: rgb(120 120 128 / 0.32);
-  --color-blue: #0a84ff;
-  --color-green: #30d158;
-  --color-red: #ff453a;
-  --color-orange: #ff9f0a;
-  --color-yellow: #ffd60a;
-  --color-purple: #bf5af2;
-  --color-indigo: #5e5ce6;
-  --glass-tint: rgb(44 44 46 / 0.6);
-  --glass-edge: rgb(255 255 255 / 0.14);
-  --glass-shadow: 0 10px 34px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.3);
+  --color-separator: rgb(235 235 245 / 0.14);
+
+  --color-fill-1: rgb(140 140 150 / 0.34);
+  --color-fill-2: rgb(140 140 150 / 0.26);
+  --color-fill-3: rgb(140 140 150 / 0.18);
+  --color-fill-4: rgb(140 140 150 / 0.12);
+
+  --color-accent: #409cff;
+  --color-accent-soft: rgb(64 156 255 / 0.18);
+  --color-success: #32d74b;
+  --color-danger: #ff453a;
+  --color-warning: #ff9f0a;
+
+  --glass-tint: rgb(28 29 33 / 0.76);
+  --glass-edge: rgb(255 255 255 / 0.12);
+  --glass-shadow: 0 10px 32px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.3);
   --card-shadow: none;
 }
 
-html, body, #root { height: 100%; }
+html, body, #root {
+  height: 100%;
+}
+
 body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
@@ -104,152 +104,151 @@ body {
 }
 
 @layer base {
-  /* Sichtbarer Tastatur-Fokus (nur bei Tastaturbedienung) */
   :focus-visible {
-    outline: 3px solid color-mix(in srgb, var(--color-blue) 55%, transparent);
+    outline: 2px solid var(--color-accent);
     outline-offset: 2px;
   }
-  button, [role="button"], a, select, summary { -webkit-tap-highlight-color: transparent; }
+
+  button, [role="button"], [role="tab"], [role="radio"], [role="switch"], a, select, summary {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  select {
+    color: var(--color-label);
+    background-color: var(--color-surface);
+  }
+
+  select option, select optgroup {
+    background-color: var(--color-surface);
+    color: var(--color-label);
+  }
 }
 
-/* Dropdowns: explizite Farben, damit Text nie weiß auf weiß ist */
-select { color: var(--color-label); background-color: var(--color-surface); }
-select option, select optgroup { background-color: var(--color-surface); color: var(--color-label); }
-
-/* Inhalt: deckende Karte. Glas ist der Bedien-Ebene vorbehalten (Leisten, Sheets). */
+/* Matte Karten ohne Glas-Effekt */
 @utility card {
   border-radius: 1.25rem;
   background: var(--color-surface);
+  border: 1px solid var(--color-separator);
   box-shadow: var(--card-shadow);
 }
-/* Liquid Glass: durchscheinende Bedien-Ebene über dem Inhalt */
+
+/* Dezentes Glas ausschließlich für schwebende Navigationsleisten und Overlays */
 @utility glass {
   background: var(--glass-tint);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
-  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
   border: 1px solid var(--glass-edge);
   box-shadow: var(--glass-shadow);
 }
-/* Knopf: Rückmeldung sofort beim Drücken (80 ms), beim Loslassen ohne Überschwingen zurück */
-@utility btn {
-  @apply inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold active:scale-[0.97] disabled:opacity-40;
-  transition: transform .3s cubic-bezier(.32, .72, 0, 1), background-color .2s ease, filter .2s ease, opacity .2s ease;
-  &:active { transition-duration: 80ms; }
+
+/* Mindestens 44 × 44 px Tippfläche (Apple HIG) */
+@utility tap-target {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
 }
-@utility btn-primary { @apply btn bg-blue text-white hover:brightness-110; }
-@utility btn-soft { @apply btn bg-fill-3 text-label hover:bg-fill-1; }
-@utility btn-green { @apply btn bg-green text-white hover:brightness-105; }
-@utility btn-red { @apply btn bg-red text-white hover:brightness-105; }
+
 @utility input {
-  @apply min-h-11 w-full rounded-xl border border-separator bg-surface px-3.5 py-2 text-base outline-none transition focus:border-blue focus:ring-2 focus:ring-blue/30;
+  @apply min-h-11 w-full rounded-xl border border-separator bg-surface px-3.5 py-2 text-base text-label outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/25;
 }
-@utility label { @apply text-[13px] font-medium text-label-2; }
 
-/* Bewegung im Apple-Stil: weich auslaufend, bei Bedienelementen mit leichtem Federn */
-/* „Feder“ ohne Überschwingen (kritisch gedämpft) – Überschwingen nur bei Gesten mit Schwung */
-@utility ease-spring { transition-timing-function: cubic-bezier(.32, .72, 0, 1); }
-
-/* Seitenwechsel */
-@keyframes page-in { from { opacity: 0; transform: translateY(10px) scale(.992); } to { opacity: 1; transform: none; } }
-/* backwards statt both: nach dem Ende bleibt kein transform zurück, das fixierte Sheets einsperren würde */
-.page-in { animation: page-in .42s cubic-bezier(.22, 1, .36, 1) backwards; }
-/* Unterseite (z. B. Einstellungen → KI): schiebt sich von rechts herein */
-@keyframes push-in { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
-.push-in { animation: push-in .38s cubic-bezier(.22, 1, .36, 1) backwards; }
-
-@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
-.fade-in { animation: fade-in .22s ease-out both; }
-
-/* Zeilen und Karten erscheinen kurz nacheinander */
-.stagger > * { animation: fade-up .4s cubic-bezier(.22, 1, .36, 1) both; }
-.stagger > :nth-child(1) { animation-delay: 0ms; }
-.stagger > :nth-child(2) { animation-delay: 30ms; }
-.stagger > :nth-child(3) { animation-delay: 60ms; }
-.stagger > :nth-child(4) { animation-delay: 90ms; }
-.stagger > :nth-child(5) { animation-delay: 120ms; }
-.stagger > :nth-child(6) { animation-delay: 150ms; }
-.stagger > :nth-child(7) { animation-delay: 180ms; }
-.stagger > :nth-child(8) { animation-delay: 210ms; }
-.stagger > :nth-child(n+9) { animation-delay: 240ms; }
-
-/* Rückmeldung: Symbol federt herein, bei „falsch“ kurzes Kopfschütteln */
-@keyframes pop-in { 0% { opacity: 0; transform: scale(.5); } 60% { opacity: 1; transform: scale(1.08); } 100% { transform: none; } }
-.pop-in { animation: pop-in .45s cubic-bezier(.3, 1.35, .5, 1) both; }
-@keyframes shake { 0%, 100% { transform: none; } 20% { transform: translateX(-7px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(2px); } }
-.shake { animation: shake .4s ease-out; }
-@keyframes pulse-once { 0% { transform: scale(1); } 45% { transform: scale(1.025); } 100% { transform: none; } }
-.pulse-once { animation: pulse-once .45s cubic-bezier(.22, 1, .36, 1); }
-/* Aktives Tab-Symbol hüpft kurz */
-@keyframes tab-bounce { 0% { transform: scale(.88); } 100% { transform: none; } }
-.tab-bounce { animation: tab-bounce .35s cubic-bezier(.32, .72, 0, 1); }
-
-@keyframes fade-up { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-.fade-up { animation: fade-up .35s ease-out both; }
-
-@keyframes toast-in { from { opacity: 0; transform: translateY(-14px) scale(.97); } to { opacity: 1; transform: none; } }
-.toast-in { animation: toast-in .38s cubic-bezier(.2,.9,.3,1.1) both; }
-
-@keyframes sheet-up { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
-/* Sheet schließt auf demselben Weg, auf dem es kam */
-@keyframes sheet-down { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(24px); } }
-.sheet-down { animation: sheet-down .22s cubic-bezier(.32, .72, 0, 1) both; }
-@keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
-.fade-out { animation: fade-out .22s ease both; }
-.sheet-up { animation: sheet-up .32s cubic-bezier(.2,.9,.3,1) both; }
-/* Prüfen-Blase: Ergebnis wächst aus der Blase unten rechts heraus */
-/* Die Form wächst aus der Blase (Ausschnitt statt Stauchen, damit nichts verzerrt), der Inhalt blendet danach ein */
-@keyframes bubble-grow {
-  0% { clip-path: inset(calc(100% - 3.5rem) 0 0 calc(100% - 9rem) round 999px); }
-  100% { clip-path: inset(0 0 0 0 round 22px); }
+@utility ease-spring {
+  transition-timing-function: cubic-bezier(.32, .72, 0, 1);
 }
-.bubble-grow { animation: bubble-grow .42s cubic-bezier(.25, .9, .3, 1) both; }
-@keyframes bubble-content { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-.bubble-grow > * { animation: bubble-content .26s ease-out .2s both; }
-/* Strichreihenfolge: öffnet sich genau aus der Knopfleiste (Breite --bw) und schrumpft beim Schließen dorthin zurück */
-@keyframes bubble-open {
-  0% { clip-path: inset(calc(100% - 3.25rem) 0 0 calc(100% - var(--bw, 21rem)) round 999px); }
-  100% { clip-path: inset(0 0 0 0 round 22px); }
-}
-@keyframes bubble-close {
-  0% { clip-path: inset(0 0 0 0 round 22px); opacity: 1; }
-  80% { opacity: 1; }
-  100% { clip-path: inset(calc(100% - 3.25rem) 0 0 calc(100% - var(--bw, 21rem)) round 999px); opacity: .4; }
-}
-@keyframes bubble-content-out { from { opacity: 1; } to { opacity: 0; transform: translateY(6px); } }
-.bubble-open { animation: bubble-open .45s cubic-bezier(.25, .9, .3, 1) both; }
-.bubble-open > * { animation: bubble-content .26s ease-out .2s both; }
-.bubble-close { animation: bubble-close .34s cubic-bezier(.5, 0, .75, .2) both; }
-.bubble-close > * { animation: bubble-content-out .14s ease-in both; }
-@keyframes bubble-in { 0% { opacity: 0; transform: scale(.6); } 100% { opacity: 1; transform: none; } }
-.bubble-in { transform-origin: 100% 100%; animation: bubble-in .35s cubic-bezier(.3, 1.35, .5, 1) both; }
-/* Blase links (Rechtshänder): dieselben Bewegungen gespiegelt, sie wachsen aus der linken unteren Ecke */
-@keyframes bubble-grow-l {
-  0% { clip-path: inset(calc(100% - 3.5rem) calc(100% - 9rem) 0 0 round 999px); }
-  100% { clip-path: inset(0 0 0 0 round 22px); }
-}
-@keyframes bubble-open-l {
-  0% { clip-path: inset(calc(100% - 3.25rem) calc(100% - var(--bw, 21rem)) 0 0 round 999px); }
-  100% { clip-path: inset(0 0 0 0 round 22px); }
-}
-@keyframes bubble-close-l {
-  0% { clip-path: inset(0 0 0 0 round 22px); opacity: 1; }
-  80% { opacity: 1; }
-  100% { clip-path: inset(calc(100% - 3.25rem) calc(100% - var(--bw, 21rem)) 0 0 round 999px); opacity: .4; }
-}
-.from-left .bubble-grow { animation-name: bubble-grow-l; }
-.from-left .bubble-open { animation-name: bubble-open-l; }
-.from-left .bubble-close { animation-name: bubble-close-l; }
-.from-left .bubble-in { transform-origin: 0 100%; }
-/* Während des Zeichnens nichts markieren (iOS) */
-.no-select, .no-select * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-@keyframes alert-in { from { opacity: 0; transform: scale(1.08); } to { opacity: 1; transform: none; } }
-.alert-in { animation: alert-in .2s ease-out both; }
 
-@keyframes stroke-draw { from { stroke-dashoffset: var(--len); } to { stroke-dashoffset: 0; } }
+/* Koreanische Typografie & tabellarische Ziffern */
+.font-ko {
+  font-family: var(--font-ko);
+  word-break: keep-all;
+}
 
-/* „Bewegung reduzieren“: Animationen und Übergänge abschalten (Lade-Kreisel bleibt) */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-select, .no-select * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Ruhige Animationen */
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.page-in {
+  animation: page-in .32s cubic-bezier(.22, 1, .36, 1) backwards;
+}
+
+@keyframes push-in {
+  from { opacity: 0; transform: translateX(22px); }
+  to { opacity: 1; transform: none; }
+}
+.push-in {
+  animation: push-in .3s cubic-bezier(.22, 1, .36, 1) backwards;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.fade-in {
+  animation: fade-in .2s ease-out both;
+}
+
+@keyframes fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+.fade-out {
+  animation: fade-out .2s ease both;
+}
+
+@keyframes sheet-up {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: none; }
+}
+.sheet-up {
+  animation: sheet-up .28s cubic-bezier(.22, 1, .36, 1) both;
+}
+
+@keyframes sheet-down {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(20px); }
+}
+.sheet-down {
+  animation: sheet-down .2s cubic-bezier(.32, .72, 0, 1) both;
+}
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(-12px) scale(.97); }
+  to { opacity: 1; transform: none; }
+}
+.toast-in {
+  animation: toast-in .32s cubic-bezier(.2, .9, .3, 1.05) both;
+}
+
+@keyframes alert-in {
+  from { opacity: 0; transform: scale(1.06); }
+  to { opacity: 1; transform: none; }
+}
+.alert-in {
+  animation: alert-in .2s ease-out both;
+}
+
+@keyframes tab-bounce {
+  0% { transform: scale(.88); }
+  100% { transform: none; }
+}
+.tab-bounce {
+  animation: tab-bounce .3s cubic-bezier(.32, .72, 0, 1);
+}
+
+/* Barrierefreiheit: Bewegung reduzieren */
 @media (prefers-reduced-motion: reduce) {
-  *:not(.animate-spin), *:not(.animate-spin)::before, *:not(.animate-spin)::after {
+  *:not(.animate-spin),
+  *:not(.animate-spin)::before,
+  *:not(.animate-spin)::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
@@ -257,21 +256,31 @@ select option, select optgroup { background-color: var(--color-surface); color: 
   }
 }
 
-/* Handy quer: kompakte Knöpfe (Werkzeugleiste, Wortspalte) */
-@media (orientation: landscape) and (max-height: 540px) {
-  .landscape-compact :is(button, label) { min-height: 2.25rem !important; padding-top: 0 !important; padding-bottom: 0 !important; font-size: .875rem; }
-  .landscape-compact button { padding-left: .75rem !important; padding-right: .75rem !important; }
-  /* Schreibaufgabe: Frage als schmale Leiste oben */
-  .landscape-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .25rem 1rem; }
-  .landscape-strip > *, .landscape-strip > * > * { margin-top: 0 !important; margin-bottom: 0 !important; }
-  .landscape-strip :is(h2, .text-4xl, .text-5xl, .text-6xl) { font-size: 1.75rem !important; line-height: 1.15 !important; }
+/* Barrierefreiheit: Transparenz reduzieren → Glas wird solide */
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background: var(--color-surface) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
 }
 
-/* Bedienungshilfen: weniger Transparenz → feste Flächen; mehr Kontrast → klare Ränder */
-@media (prefers-reduced-transparency: reduce) {
-  .glass { background: var(--color-surface) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
-}
+/* Barrierefreiheit: Kontrast erhöhen */
 @media (prefers-contrast: more) {
-  .glass, .card { border: 1px solid var(--color-label-3) !important; }
-  .glass { background: var(--color-surface) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  :root {
+    --color-separator: rgb(28 28 30 / 0.36);
+    --color-label-2: rgb(28 28 30 / 0.85);
+  }
+  .dark {
+    --color-separator: rgb(237 237 240 / 0.38);
+    --color-label-2: rgb(237 237 240 / 0.86);
+  }
+  .card, .glass {
+    border: 1.5px solid var(--color-label-3) !important;
+  }
+  .glass {
+    background: var(--color-surface) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
 }

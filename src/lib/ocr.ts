@@ -82,7 +82,7 @@ export async function pdfToText(file: Blob, onProgress?: Progress): Promise<stri
     const canvas = document.createElement('canvas')
     canvas.width = viewport.width
     canvas.height = viewport.height
-    await page.render({ canvas, canvasContext: canvas.getContext('2d')!, viewport }).promise
+    await page.render({ canvas, viewport }).promise
     out.push(await ocrImage(canvas, (s) => onProgress?.(`Seite ${n}: ${s}`)))
   }
   return out.join('\n')

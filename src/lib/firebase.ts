@@ -2,7 +2,9 @@
  * Hangul-Studio-Konto über Firebase (kostenloser Spark-Tarif, Speicherort Frankfurt).
  *
  * - Anmeldung: Google oder E-Mail + Passwort
- * - Daten: users/{uid} (Metadaten) + users/{uid}/chunks/{n} (der Sync-Stand als Text in Stücken)
+ * - Daten: users/{uid} + users/{uid}/chunks/{n} (v1/v2-Kern) sowie
+ *   users/{uid}/meta/v3 + users/{uid}/chunksV3/{n} (additive v3-Blöcke)
+ * - Opt-in API-Key: users/{uid}/secrets/gemini (strikt nutzereigen, wird nie geloggt)
  * - „App mitverbessern“: contributions/{id} – ohne Nutzer-ID, nur der Entwickler kann lesen (siehe firestore.rules)
  *
  * Die Firebase-Bibliothek wird erst geladen, wenn jemand das Konto nutzt (spart Ladezeit für alle anderen).
@@ -11,7 +13,8 @@
 import type { FirebaseApp } from 'firebase/app'
 import type { Auth, User } from 'firebase/auth'
 import type { Firestore } from 'firebase/firestore'
-import { parsePayload, type SyncPayload } from './merge'
+import { joinFromAccount, splitForAccount } from './accountLayout'
+import type { SyncPayload } from './merge'
 import { splitChunks, type RemoteStore } from './remoteSync'
 
 export interface FirebaseConfig {
@@ -21,6 +24,12 @@ export interface FirebaseConfig {
   appId: string
   storageBucket?: string
   messagingSenderId?: string
+}
+
+export interface AudioRemote {
+  id: string
+  get(name: string): Promise<unknown | null>
+  put(name: string, data: unknown): Promise<void>
 }
 
 /**
@@ -38,7 +47,7 @@ const BUILT_IN: FirebaseConfig | null = {
 }
 
 function readConfig(): FirebaseConfig | null {
-  const raw = import.meta.env.VITE_FIREBASE_CONFIG as string | undefined
+  const raw = import.meta.env?.VITE_FIREBASE_CONFIG as string | undefined
   if (raw) {
     try {
       const c = JSON.parse(raw) as FirebaseConfig
@@ -131,29 +140,111 @@ export function accountRemote(uid: string): RemoteStore {
   return {
     async load() {
       const { db, fsMod } = await loadFirebase()
-      const meta = await fsMod.getDoc(fsMod.doc(db, 'users', uid))
-      const n = meta.exists() ? Number(meta.data().chunks) || 0 : 0
-      if (!n) return null
-      const parts = await Promise.all(Array.from({ length: n }, (_, i) => fsMod.getDoc(fsMod.doc(db, 'users', uid, 'chunks', String(i)))))
-      try {
-        return parsePayload(JSON.parse(parts.map((p) => String(p.data()?.data ?? '')).join('')))
-      } catch {
-        return null
+      const [meta, v3Meta] = await Promise.all([
+        fsMod.getDoc(fsMod.doc(db, 'users', uid)),
+        fsMod.getDoc(fsMod.doc(db, 'users', uid, 'meta', 'v3')),
+      ])
+      const coreN = meta.exists() ? Number(meta.data().chunks) || 0 : 0
+      const v3N = v3Meta.exists() ? Number(v3Meta.data().chunks) || 0 : 0
+      if (!coreN && !v3N) return null
+
+      const [coreParts, v3Parts] = await Promise.all([
+        coreN
+          ? Promise.all(Array.from({ length: coreN }, (_, i) => fsMod.getDoc(fsMod.doc(db, 'users', uid, 'chunks', String(i)))))
+          : Promise.resolve([]),
+        v3N
+          ? Promise.all(Array.from({ length: v3N }, (_, i) => fsMod.getDoc(fsMod.doc(db, 'users', uid, 'chunksV3', String(i)))))
+          : Promise.resolve([]),
+      ])
+
+      let rawCore: SyncPayload | null = null
+      if (coreN) {
+        try {
+          rawCore = JSON.parse(coreParts.map((p) => String(p.data()?.data ?? '')).join('')) as SyncPayload
+        } catch {
+          rawCore = null
+        }
       }
+
+      let rawExt: unknown = null
+      if (v3N) {
+        try {
+          rawExt = JSON.parse(v3Parts.map((p) => String(p.data()?.data ?? '')).join(''))
+        } catch {
+          rawExt = null
+        }
+      }
+
+      return joinFromAccount(rawCore, rawExt)
     },
     async save(payload: SyncPayload) {
       const { db, fsMod } = await loadFirebase()
-      const chunks = splitChunks(JSON.stringify(payload))
+      const { core, ext } = splitForAccount(payload)
+      const coreChunks = splitChunks(JSON.stringify(core))
       const metaRef = fsMod.doc(db, 'users', uid)
-      const old = await fsMod.getDoc(metaRef)
-      const oldN = old.exists() ? Number(old.data().chunks) || 0 : 0
+      const v3MetaRef = fsMod.doc(db, 'users', uid, 'meta', 'v3')
+      const [oldMeta, oldV3Meta] = await Promise.all([fsMod.getDoc(metaRef), fsMod.getDoc(v3MetaRef)])
+      const oldCoreN = oldMeta.exists() ? Number(oldMeta.data().chunks) || 0 : 0
+      const oldV3N = oldV3Meta.exists() ? Number(oldV3Meta.data().chunks) || 0 : 0
+
       const batch = fsMod.writeBatch(db)
-      chunks.forEach((data, i) => batch.set(fsMod.doc(db, 'users', uid, 'chunks', String(i)), { data }))
-      for (let i = chunks.length; i < oldN; i++) batch.delete(fsMod.doc(db, 'users', uid, 'chunks', String(i)))
-      batch.set(metaRef, { chunks: chunks.length, updatedAt: payload.updatedAt, bytes: chunks.reduce((a, c) => a + c.length, 0) })
+      coreChunks.forEach((data, i) => batch.set(fsMod.doc(db, 'users', uid, 'chunks', String(i)), { data }))
+      for (let i = coreChunks.length; i < oldCoreN; i++) batch.delete(fsMod.doc(db, 'users', uid, 'chunks', String(i)))
+      batch.set(metaRef, {
+        chunks: coreChunks.length,
+        updatedAt: payload.updatedAt,
+        bytes: coreChunks.reduce((a, c) => a + c.length, 0),
+      })
+
+      if (ext) {
+        const v3Chunks = splitChunks(JSON.stringify(ext))
+        v3Chunks.forEach((data, i) => batch.set(fsMod.doc(db, 'users', uid, 'chunksV3', String(i)), { data }))
+        for (let i = v3Chunks.length; i < oldV3N; i++) batch.delete(fsMod.doc(db, 'users', uid, 'chunksV3', String(i)))
+        batch.set(v3MetaRef, {
+          chunks: v3Chunks.length,
+          updatedAt: payload.updatedAt,
+          bytes: v3Chunks.reduce((a, c) => a + c.length, 0),
+        })
+      } else {
+        for (let i = 0; i < oldV3N; i++) batch.delete(fsMod.doc(db, 'users', uid, 'chunksV3', String(i)))
+        if (oldV3Meta.exists()) batch.delete(v3MetaRef)
+      }
+
       await batch.commit()
     },
   }
+}
+
+// ---------- Opt-in API-Key im Konto ----------
+
+/** Speichert den Gemini-API-Key im geschützten Nutzerdokument (Opt-in; Key wird niemals geloggt) */
+export async function saveAccountApiKey(uid: string, key: string): Promise<void> {
+  const trimmed = key.trim()
+  if (!trimmed) {
+    await deleteAccountApiKey(uid)
+    return
+  }
+  if (trimmed.length > 200) throw new Error('Der API-Key ist zu lang.')
+  const { db, fsMod } = await loadFirebase()
+  await fsMod.setDoc(fsMod.doc(db, 'users', uid, 'secrets', 'gemini'), {
+    apiKey: trimmed,
+    updatedAt: Date.now(),
+  })
+}
+
+/** Lädt den gespeicherten Gemini-API-Key aus dem Konto (oder null) */
+export async function loadAccountApiKey(uid: string): Promise<string | null> {
+  const { db, fsMod } = await loadFirebase()
+  const snap = await fsMod.getDoc(fsMod.doc(db, 'users', uid, 'secrets', 'gemini'))
+  if (!snap.exists()) return null
+  const val = snap.data().apiKey
+  return typeof val === 'string' && val.trim() ? val.trim() : null
+}
+
+/** Entfernt den Gemini-API-Key sofort aus dem Konto */
+export async function deleteAccountApiKey(uid: string): Promise<void> {
+  const { db, fsMod } = await loadFirebase()
+  await fsMod.deleteDoc(fsMod.doc(db, 'users', uid, 'secrets', 'gemini'))
 }
 
 /**
@@ -162,15 +253,19 @@ export function accountRemote(uid: string): RemoteStore {
  */
 export async function watchRemote(uid: string, onChange: (updatedAt: number) => void): Promise<() => void> {
   const { db, fsMod } = await loadFirebase()
-  return fsMod.onSnapshot(fsMod.doc(db, 'users', uid), (snap) => {
-    if (snap.metadata.hasPendingWrites) return // eigene, noch nicht bestätigte Schreibvorgänge
-    const t = Number(snap.data()?.updatedAt) || 0
-    if (t) onChange(t)
-  }, () => undefined)
+  return fsMod.onSnapshot(
+    fsMod.doc(db, 'users', uid),
+    (snap) => {
+      if (snap.metadata.hasPendingWrites) return // eigene, noch nicht bestätigte Schreibvorgänge
+      const t = Number(snap.data()?.updatedAt) || 0
+      if (t) onChange(t)
+    },
+    () => undefined,
+  )
 }
 
 /** Gemini-Aufnahmen im Konto: je Paket ein Dokument users/{uid}/audio/{name} mit einem JSON-Text */
-export function firestoreAudioRemote(uid: string): import('./audio/audioSync').AudioRemote {
+export function firestoreAudioRemote(uid: string): AudioRemote {
   return {
     id: `account:${uid}`,
     async get(name) {
@@ -195,12 +290,18 @@ export async function deleteAccountAndData(): Promise<void> {
   const { auth, db, fsMod, authMod } = await loadFirebase()
   const user = auth.currentUser
   if (!user) throw new Error('Nicht angemeldet')
-  const chunks = await fsMod.getDocs(fsMod.collection(db, 'users', user.uid, 'chunks'))
+  const [chunks, chunksV3, audio] = await Promise.all([
+    fsMod.getDocs(fsMod.collection(db, 'users', user.uid, 'chunks')),
+    fsMod.getDocs(fsMod.collection(db, 'users', user.uid, 'chunksV3')).catch(() => null),
+    fsMod.getDocs(fsMod.collection(db, 'users', user.uid, 'audio')).catch(() => null),
+  ])
   // Aufnahmen einzeln löschen (können viele sein; Fehler hier sollen das Löschen nicht aufhalten)
-  const audio = await fsMod.getDocs(fsMod.collection(db, 'users', user.uid, 'audio')).catch(() => null)
   if (audio) for (const d of audio.docs) await fsMod.deleteDoc(d.ref).catch(() => undefined)
   const batch = fsMod.writeBatch(db)
   chunks.forEach((d) => batch.delete(d.ref))
+  chunksV3?.forEach((d) => batch.delete(d.ref))
+  batch.delete(fsMod.doc(db, 'users', user.uid, 'meta', 'v3'))
+  batch.delete(fsMod.doc(db, 'users', user.uid, 'secrets', 'gemini'))
   batch.delete(fsMod.doc(db, 'users', user.uid))
   await batch.commit()
   await authMod.deleteUser(user)
@@ -235,8 +336,13 @@ export async function sendContribution(c: Contribution): Promise<void> {
   const { db, fsMod, auth } = await loadFirebase()
   if (!auth.currentUser) return
   const data: Record<string, unknown> = {
-    kind: c.kind, target: c.target.slice(0, 40), read: c.read.slice(0, 40), verdict: c.verdict, actuallyCorrect: c.actuallyCorrect,
-    app: 'hangul-studio', createdAt: fsMod.serverTimestamp(),
+    kind: c.kind,
+    target: c.target.slice(0, 40),
+    read: c.read.slice(0, 40),
+    verdict: c.verdict,
+    actuallyCorrect: c.actuallyCorrect,
+    app: 'hangul-studio',
+    createdAt: fsMod.serverTimestamp(),
   }
   if (c.model) data.model = c.model.slice(0, 60)
   if (c.image && c.image.length < 80_000) data.image = c.image

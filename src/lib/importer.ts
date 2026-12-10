@@ -1,6 +1,6 @@
 /**
  * Import ohne KI: Wortart raten, frei geschriebene Zeilen (z. B. aus der Texterkennung) in Wortpaare zerlegen,
- * fehlende Übersetzungen ergänzen (Gemini, sonst inoffizielles Google Translate).
+ * Tabellen (CSV/TSV) und Tags einlesen, fehlende Übersetzungen ergänzen (Gemini, sonst inoffizielles Google Translate).
  * Reine Funktionen bis auf die Netzwerkaufrufe am Ende (getestet in importer.test.ts).
  */
 import type { WordType } from '../types'
@@ -34,6 +34,48 @@ export function guessWordType(korean: string, german = ''): WordType {
 export interface LooseWord {
   korean: string
   german: string
+}
+
+export interface TableWord {
+  korean: string
+  german: string
+  pronunciation?: string
+  wordType?: string
+  tags?: string[]
+  conjugations?: Record<string, string>
+}
+
+export function parseTags(s: string): string[] {
+  return [...new Set(s.split(/[\s,;]+/).filter(Boolean).map((t) => (t.startsWith('#') ? t : `#${t}`)))]
+}
+
+/** CSV/TSV: korean;german;pronunciation;wordType;tags;presentPolite;presentFormal;pastPolite;futurePolite */
+export function parseTable(text: string): TableWord[] {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim())
+  if (!lines.length) return []
+  const sep = [';', '\t', ','].sort((a, b) => lines[0].split(b).length - lines[0].split(a).length)[0]
+  // Ohne Trennzeichen ist es keine Tabelle – dann zerlegt parseLooseText die Zeilen (z. B. „학교 Schule“)
+  if (!lines[0].includes(sep)) return []
+  const rows = lines.map((l) => l.split(sep).map((c) => c.trim().replace(/^"|"$/g, '')))
+  if (/^korean(isch)?$/i.test(rows[0][0].replace(/^\uFEFF/, ''))) rows.shift()
+  return rows
+    .filter((r) => r[0] && (r[1] || r.length === 1 || /[가-힣]/.test(r[0])))
+    .filter((r) => r.length > 1 || r[0].length <= 30)
+    .map((r) => {
+      const conj: Record<string, string> = {}
+      if (r[5]) conj.presentPolite = r[5]
+      if (r[6]) conj.presentFormal = r[6]
+      if (r[7]) conj.pastPolite = r[7]
+      if (r[8]) conj.futurePolite = r[8]
+      return {
+        korean: r[0],
+        german: r[1] ?? '',
+        pronunciation: r[2] || undefined,
+        wordType: r[3]?.toLowerCase() || guessWordType(r[0], r[1] ?? ''),
+        tags: r[4] ? parseTags(r[4]) : [],
+        conjugations: Object.keys(conj).length ? conj : undefined,
+      }
+    })
 }
 
 /** Aufzählungszeichen, Nummern und Trenner am Zeilenanfang/-ende entfernen */

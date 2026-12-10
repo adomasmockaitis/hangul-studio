@@ -1,4 +1,4 @@
-﻿import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Check, CloudUpload, Info, X } from 'lucide-react'
 
 export type ToastKind = 'success' | 'info' | 'warning' | 'error' | 'sync'
@@ -33,12 +33,12 @@ export function useToast(): ToastCtx {
   return c
 }
 
-const ICON: Record<ToastKind, { Icon: typeof Check; bg: string }> = {
-  success: { Icon: Check, bg: '#34c759' },
-  sync: { Icon: CloudUpload, bg: '#007aff' },
-  info: { Icon: Info, bg: '#5e5ce6' },
-  warning: { Icon: AlertTriangle, bg: '#ff9500' },
-  error: { Icon: AlertTriangle, bg: '#ff3b30' },
+const ICON: Record<ToastKind, { Icon: typeof Check; cls: string }> = {
+  success: { Icon: Check, cls: 'bg-success' },
+  sync: { Icon: CloudUpload, cls: 'bg-accent' },
+  info: { Icon: Info, cls: 'bg-accent' },
+  warning: { Icon: AlertTriangle, cls: 'bg-warning' },
+  error: { Icon: AlertTriangle, cls: 'bg-danger' },
 }
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -66,7 +66,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const dismissKey = useCallback((key: string) => {
     setItems((l) => {
-      for (const x of l) if (x.key === key) { const t = timers.current.get(x.id); if (t) clearTimeout(t); timers.current.delete(x.id) }
+      for (const x of l) {
+        if (x.key === key) {
+          const t = timers.current.get(x.id)
+          if (t) clearTimeout(t)
+          timers.current.delete(x.id)
+        }
+      }
       return l.filter((x) => x.key !== key)
     })
   }, [])
@@ -76,24 +82,28 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={value}>
       {children}
-      <div className="pointer-events-none fixed inset-x-3 top-3 z-[80] flex flex-col items-end gap-2 sm:inset-x-auto sm:right-4 sm:top-4 sm:w-[360px]">
+      <div
+        aria-live="polite"
+        className="pointer-events-none fixed inset-x-3 top-3 z-[80] flex flex-col items-end gap-2 sm:inset-x-auto sm:right-4 sm:top-4 sm:w-[360px]"
+      >
         {items.map((t) => {
-          const { Icon, bg } = ICON[t.kind ?? 'info']
+          const { Icon, cls } = ICON[t.kind ?? 'info']
           return (
             <div
               key={t.id}
               role="status"
               className="glass toast-in pointer-events-auto flex w-full items-start gap-3 rounded-[22px] p-3.5"
             >
-              <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full text-white" style={{ background: bg }}>
+              <span className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full text-white ${cls}`} aria-hidden>
                 <Icon size={17} />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="text-[15px] font-semibold leading-tight">{t.title}</p>
-                {t.text && <p className="mt-0.5 text-sm leading-snug text-label-2">{t.text}</p>}
+                <p className="text-sm font-semibold leading-tight text-label">{t.title}</p>
+                {t.text && <p className="mt-0.5 text-xs leading-snug text-label-2">{t.text}</p>}
                 {t.action && (
                   <button
-                    className="mt-2 min-h-9 rounded-full bg-blue px-4 py-1.5 text-sm font-semibold text-white transition active:scale-[0.97]"
+                    type="button"
+                    className="mt-2 min-h-11 rounded-full bg-accent px-4 py-1.5 text-xs font-semibold text-white transition active:scale-[0.97]"
                     onClick={() => {
                       t.action!.onClick()
                       dismiss(t.id)
@@ -103,8 +113,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                   </button>
                 )}
               </div>
-              <button className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-label-2 hover:bg-fill-3" onClick={() => dismiss(t.id)} aria-label="Schließen">
-                <X size={15} />
+              <button
+                type="button"
+                className="tap-target grid shrink-0 place-items-center rounded-full text-label-2 transition hover:bg-fill-3 hover:text-label"
+                onClick={() => dismiss(t.id)}
+                aria-label="Meldung schließen"
+              >
+                <X size={16} />
               </button>
             </div>
           )

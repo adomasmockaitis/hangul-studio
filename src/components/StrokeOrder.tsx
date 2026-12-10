@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, Pause, Play, RotateCcw } from 'lucide-react'
 import { expandJamo } from '../lib/hangul'
 import { arrowHead, strokePath } from '../lib/strokes'
@@ -17,8 +17,18 @@ const blockSvgSmall = 'h-[104px] w-[104px] rounded-xl border border-separator bg
 
 function Ghost({ layout }: { layout: SyllableLayout }) {
   return (
-    <g stroke="currentColor" className="text-label-4" strokeWidth="4" fill="none" strokeLinecap="round" strokeLinejoin="round">
-      {layout.strokes.map((s, i) => <path key={i} d={strokePath(s.pts)} />)}
+    <g
+      stroke="currentColor"
+      className="text-label-3"
+      strokeOpacity={0.35}
+      strokeWidth="4"
+      fill="none"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {layout.strokes.map((s, i) => (
+        <path key={i} d={strokePath(s.pts)} />
+      ))}
     </g>
   )
 }
@@ -26,7 +36,7 @@ function Ghost({ layout }: { layout: SyllableLayout }) {
 /** Hilfslinien wie im Silbenraster, damit die Blockform erkennbar ist */
 function Guides() {
   return (
-    <g stroke="currentColor" className="text-label-4" strokeWidth="0.6" strokeDasharray="3 3">
+    <g stroke="currentColor" className="text-separator" strokeWidth="0.7" strokeDasharray="3 3">
       <line x1="50" y1="0" x2="50" y2="100" />
       <line x1="0" y1="50" x2="100" y2="50" />
     </g>
@@ -34,25 +44,22 @@ function Guides() {
 }
 
 function Caption({ layout }: { layout: SyllableLayout }) {
+  let partIndex = 0
   return (
     <div className="text-center leading-tight">
-      <span className="text-xl font-semibold">{layout.char}</span>
+      <span className="text-xl font-semibold text-label">{layout.char}</span>
       <span className="block text-sm font-semibold">
-        {(() => {
-          let partIndex = 0
-          return layout.jamo.map((j, i) => {
-            // Farbe des ersten Strichs dieses Buchstabens (zusammengesetzte wie ㅘ zählen mehrere Teile)
-            const start = partIndex
-            partIndex += expandJamo(j).length
-            const first = layout.strokes.findIndex((s) => s.jamoIndex === start && s.strokeIndex === 0)
-            return (
-              <span key={i}>
-                {i > 0 && <span className="text-label-3"> + </span>}
-                <span style={{ color: COLORS[Math.max(0, first) % COLORS.length] }}>{j}</span>
-              </span>
-            )
-          })
-        })()}
+        {layout.jamo.map((j, i) => {
+          const start = partIndex
+          partIndex += expandJamo(j).length
+          const first = layout.strokes.findIndex((s) => s.jamoIndex === start && s.strokeIndex === 0)
+          return (
+            <span key={i}>
+              {i > 0 && <span className="text-label-3"> + </span>}
+              <span style={{ color: COLORS[Math.max(0, first) % COLORS.length] }}>{j}</span>
+            </span>
+          )
+        })}
       </span>
     </div>
   )
@@ -70,12 +77,22 @@ function NumberBlock({ layout, small = false }: { layout: SyllableLayout; small?
           const [sx, sy] = s.pts[0]
           const cx = Math.min(94, Math.max(6, sx < 50 ? sx - 6 : sx + 6))
           const cy = Math.min(94, Math.max(6, sy < 50 ? sy - 5 : sy + 6))
+          const head = arrowHead(s.pts, 5)
           return (
             <g key={n}>
-              <path d={strokePath(s.pts)} fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-              <polygon points={arrowHead(s.pts, 5)} fill={color} />
+              <path
+                d={strokePath(s.pts)}
+                fill="none"
+                stroke={color}
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              {head && <polygon points={head} fill={color} />}
               <circle cx={cx} cy={cy} r="4.6" fill={color} />
-              <text x={cx} y={cy + 2.4} textAnchor="middle" fontSize="6.5" fontWeight="700" fill="#fff">{n + 1}</text>
+              <text x={cx} y={cy + 2.4} textAnchor="middle" fontSize="6.5" fontWeight="700" fill="#ffffff">
+                {n + 1}
+              </text>
             </g>
           )
         })}
@@ -89,7 +106,7 @@ function NumberBlock({ layout, small = false }: { layout: SyllableLayout; small?
 function Animated({ layouts, compact = false }: { layouts: SyllableLayout[]; compact?: boolean }) {
   const { starts, total } = useMemo(() => {
     let t = 0.2
-    const starts = layouts.map((l) => {
+    const arrs = layouts.map((l) => {
       const arr: number[] = []
       let prevJamo = 0
       for (const s of l.strokes) {
@@ -101,7 +118,7 @@ function Animated({ layouts, compact = false }: { layouts: SyllableLayout[]; com
       t += SYL_GAP
       return arr
     })
-    return { starts, total: t }
+    return { starts: arrs, total: t }
   }, [layouts])
 
   const [time, setTime] = useState(0)
@@ -129,40 +146,77 @@ function Animated({ layouts, compact = false }: { layouts: SyllableLayout[]; com
     setTime(0)
     setPlaying(true)
   }
+
   const togglePlay = () => {
-    if (!playing && timeRef.current >= total) return replay()
+    if (!playing && timeRef.current >= total) {
+      replay()
+      return
+    }
     setPlaying((p) => !p)
   }
 
-  // Kompakte Vorschau (Onboarding): Animation läuft in Schleife, ohne Bedienelemente
+  // Kompakte Vorschau (z. B. Onboarding): Animation läuft in Schleife, ohne Bedienelemente
   useEffect(() => {
     if (!compact || time < total) return
     const id = setTimeout(replay, 1400)
     return () => clearTimeout(id)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compact, time, total])
 
   let active = -1
-  starts.forEach((arr, i) => { if (arr.length && time >= arr[0]) active = i })
+  starts.forEach((arr, i) => {
+    if (arr.length && time >= arr[0]) active = i
+  })
   const finished = time >= total
 
   return (
     <>
       {!compact && (
-      <div className="mb-2 flex flex-wrap items-center gap-2">
-        <button className="btn-soft !px-2.5 !py-1 text-xs" onClick={togglePlay}>
-          {playing ? <><Pause size={13} /> Pause</> : <><Play size={13} /> Weiter</>}
-        </button>
-        <button className="btn-soft !px-2.5 !py-1 text-xs" onClick={replay}><RotateCcw size={13} /> Nochmal abspielen</button>
-        {[1, 0.5].map((s) => (
-          <button key={s} className={`${speed === s ? 'btn-primary' : 'btn-soft'} !px-2.5 !py-1 text-xs`} onClick={() => setSpeed(s)}>{s}x</button>
-        ))}
-      </div>
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-separator bg-surface-2 px-2.5 py-1 text-xs font-medium text-label transition hover:bg-accent-soft"
+            onClick={togglePlay}
+          >
+            {playing ? (
+              <>
+                <Pause size={13} /> Pause
+              </>
+            ) : (
+              <>
+                <Play size={13} /> Weiter
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-separator bg-surface-2 px-2.5 py-1 text-xs font-medium text-label transition hover:bg-accent-soft"
+            onClick={replay}
+          >
+            <RotateCcw size={13} /> Nochmal abspielen
+          </button>
+          {[1, 0.5].map((s) => (
+            <button
+              key={s}
+              type="button"
+              className={`min-h-9 rounded-xl border px-2.5 py-1 text-xs font-medium transition ${
+                speed === s
+                  ? 'border-accent bg-accent text-white'
+                  : 'border-separator bg-surface-2 text-label hover:bg-accent-soft'
+              }`}
+              onClick={() => setSpeed(s)}
+            >
+              {s}x
+            </button>
+          ))}
+        </div>
       )}
       <div className={compact ? 'flex flex-wrap justify-center gap-3' : 'flex flex-wrap gap-3'}>
         {layouts.map((l, li) => (
           <div key={li} className={`flex ${compact ? 'w-[104px]' : 'w-[132px]'} shrink-0 flex-col items-center gap-1`}>
-            <svg viewBox="0 0 100 100" className={`${compact ? blockSvgSmall : blockSvg} transition ${!finished && li === active ? 'ring-2 ring-blue' : ''}`}>
+            <svg
+              viewBox="0 0 100 100"
+              className={`${compact ? blockSvgSmall : blockSvg} transition ${!finished && li === active ? 'ring-2 ring-accent' : ''}`}
+            >
               <Guides />
               <Ghost layout={l} />
               {l.strokes.map((s, si) => {
@@ -192,21 +246,24 @@ function Animated({ layouts, compact = false }: { layouts: SyllableLayout[]; com
   )
 }
 
-/** `embedded`: ohne eigene Karte und ohne Minimieren (z. B. in der Blase, die ihr eigenes X hat) */
-export function StrokeOrder({ text, mode, compact = false, embedded = false }: { text: string; mode: StrokeStyleMode; compact?: boolean; embedded?: boolean }) {
+export interface StrokeOrderProps {
+  /** Koreanischer Text, dessen Silben dargestellt werden */
+  text: string
+  /** Darstellungsart: nummerierte Striche mit Pfeilen oder Animation */
+  mode: StrokeStyleMode
+  /** Schlichte Vorschau ohne Kopfzeile (z. B. im Onboarding) */
+  compact?: boolean
+  /** Ohne eigene Karte und ohne Minimieren (z. B. in einem Details-Sheet) */
+  embedded?: boolean
+}
+
+/** Zeigt die Strichreihenfolge einzelner oder mehrerer Hangul-Silben */
+export function StrokeOrder({ text, mode, compact = false, embedded = false }: StrokeOrderProps) {
   const layouts = useMemo(
-    () => Array.from(text).map((ch) => layoutSyllable(ch)).filter((l): l is SyllableLayout => !!l),
+    () => Array.from(text).map((ch) => layoutSyllable(ch)).filter((l): l is SyllableLayout => Boolean(l)),
     [text],
   )
-  if (compact) {
-    // Schlichte Vorschau ohne Kopfzeile (z. B. im Onboarding)
-    return mode === 'animation' ? (
-      <Animated key={text} layouts={layouts} compact />
-    ) : (
-      <div className="flex flex-wrap justify-center gap-3">{layouts.map((l, i) => <NumberBlock key={i} layout={l} small />)}</div>
-    )
-  }
-  // Minimiert-Zustand wird gemerkt, damit er beim Wechsel zur nächsten Karte bleibt
+
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return localStorage.getItem('hangul-studio:strokeorder-collapsed') === '1'
@@ -214,6 +271,19 @@ export function StrokeOrder({ text, mode, compact = false, embedded = false }: {
       return false
     }
   })
+
+  if (compact) {
+    return mode === 'animation' ? (
+      <Animated key={text} layouts={layouts} compact />
+    ) : (
+      <div className="flex flex-wrap justify-center gap-3">
+        {layouts.map((l, i) => (
+          <NumberBlock key={i} layout={l} small />
+        ))}
+      </div>
+    )
+  }
+
   const toggle = () => {
     setCollapsed((c) => {
       try {
@@ -226,27 +296,47 @@ export function StrokeOrder({ text, mode, compact = false, embedded = false }: {
   }
 
   return (
-    <div className={embedded ? '' : 'fade-up rounded-2xl border border-separator bg-fill-4 p-3'}>
+    <div className={embedded ? '' : 'rounded-2xl border border-separator bg-surface-2 p-3'}>
       <div className="flex min-h-9 items-center justify-between gap-2">
-        <p className="label">Strichreihenfolge · {mode === 'animation' ? 'Animation' : 'Zahlen & Pfeile'}</p>
-        {!embedded && <button className="btn-soft !px-2.5 !py-1 text-xs" onClick={toggle} aria-expanded={!collapsed} title={collapsed ? 'Strichreihenfolge einblenden' : 'Strichreihenfolge minimieren'}>
-          {collapsed ? <><ChevronDown size={14} /> Einblenden</> : <><ChevronUp size={14} /> Minimieren</>}
-        </button>}
+        <p className="text-xs font-semibold tracking-wide text-label-2 uppercase">
+          Strichreihenfolge · {mode === 'animation' ? 'Animation' : 'Zahlen & Pfeile'}
+        </p>
+        {!embedded && (
+          <button
+            type="button"
+            className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-separator bg-surface px-2.5 py-1 text-xs font-medium text-label transition hover:bg-accent-soft"
+            onClick={toggle}
+            aria-expanded={!collapsed}
+            title={collapsed ? 'Strichreihenfolge einblenden' : 'Strichreihenfolge minimieren'}
+          >
+            {collapsed ? (
+              <>
+                <ChevronDown size={14} /> Einblenden
+              </>
+            ) : (
+              <>
+                <ChevronUp size={14} /> Minimieren
+              </>
+            )}
+          </button>
+        )}
       </div>
       {collapsed && !embedded ? null : (
         <>
-      <p className="mb-2 mt-1 text-xs text-label-2">
-        Jede Silbe wird als <b>ein Block</b> geschrieben – genau so, wie unten im Silbenraster: Anlaut links/oben, Vokal rechts oder unten.
-      </p>
-      {layouts.length === 0 ? (
-        <p className="text-sm text-label-2">Keine Hangul-Zeichen im Wort.</p>
-      ) : mode === 'animation' ? (
-        <Animated key={text} layouts={layouts} />
-      ) : (
-        <div className="flex flex-wrap gap-3">
-          {layouts.map((l, i) => <NumberBlock key={i} layout={l} />)}
-        </div>
-      )}
+          <p className="mb-2 mt-1 text-xs text-label-2">
+            Jede Silbe wird als <strong className="font-semibold text-label">ein Block</strong> geschrieben – Anlaut links/oben, Vokal rechts oder unten.
+          </p>
+          {layouts.length === 0 ? (
+            <p className="text-sm text-label-2">Keine Hangul-Zeichen im Wort.</p>
+          ) : mode === 'animation' ? (
+            <Animated key={text} layouts={layouts} />
+          ) : (
+            <div className="flex flex-wrap gap-3">
+              {layouts.map((l, i) => (
+                <NumberBlock key={i} layout={l} />
+              ))}
+            </div>
+          )}
         </>
       )}
     </div>

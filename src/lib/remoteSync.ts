@@ -1,8 +1,8 @@
 /**
- * Gemeinsamer Abgleich für alle entfernten Speicherorte (Google Drive, Hangul-Studio-Konto).
+ * Abgleich mit dem entfernten Speicherort (Hangul-Studio-Konto). Google Drive gibt es in v2 nicht mehr.
  * Ein Speicherort muss nur laden und speichern können; Zusammenführen und Hochladen ist hier.
  */
-import { emptyPayload, fingerprint, mergePayloads, type SyncPayload } from './merge'
+import { emptyPayload, fingerprint, mergePayloads, stripLocalSettings, type SyncPayload } from './merge'
 
 export interface RemoteStore {
   /** Gespeicherter Stand oder null, wenn noch nichts da ist */
@@ -26,13 +26,12 @@ export interface SyncResult {
  */
 export async function syncWithRemote(opts: {
   remote: RemoteStore
-  /** API-Key mit synchronisieren (sonst wird er aus dem entfernten Stand entfernt) */
-  includeApiKey?: boolean
   getLocal: () => SyncPayload
   applyLocal: (merged: SyncPayload) => void
 }): Promise<SyncResult> {
   const remote = await opts.remote.load()
-  if (remote && !opts.includeApiKey) delete remote.settings.geminiApiKey
+  // Gerätespezifisches (inkl. API-Key) nie über den Sync-Stand übernehmen – auch nicht aus alten v1-Ständen
+  if (remote) remote.settings = stripLocalSettings(remote.settings)
   const local = opts.getLocal()
   const merged = remote ? mergePayloads(local, remote) : { ...emptyPayload(), ...local }
 
@@ -41,7 +40,7 @@ export async function syncWithRemote(opts: {
 
   const uploaded = !remote || fingerprint(merged) !== fingerprint(remote)
   const savedAt = uploaded ? Date.now() : undefined
-  if (savedAt) await opts.remote.save({ ...merged, updatedAt: savedAt })
+  if (savedAt) await opts.remote.save({ ...merged, settings: stripLocalSettings(merged.settings), updatedAt: savedAt })
   return { uploaded, changedLocal, merged, savedAt }
 }
 

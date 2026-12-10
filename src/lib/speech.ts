@@ -1,26 +1,37 @@
 /**
  * Sprachausgabe: Wörter mit der natürlichen Gemini-Stimme (sobald eine geprüfte Aufnahme gespeichert ist),
- * bis dahin – und für Sätze immer – mit der besten bzw. gewählten Systemstimme. Nie mit Wartezeit.
+ * bis dahin – und für Sätze bei Bedarf – mit der besten bzw. gewählten Systemstimme. Nie mit Wartezeit.
  */
 import type { SpeechMode } from '../types'
 import { isWordLikeText, pickSystemVoice, slowVoice, voicesFor, type Clip, type ClipLang } from './audio/clips'
-import { cachedClip, configureGeminiVoice, currentGeminiVoice, forgetClips, geminiVoiceActive, hotClip, prefetchClips, regenerateClips, requestClip } from './audio/voice'
-import { pcmToWav } from './lab/liveTts'
+import { pcmToFloat32 } from './audio/geminiAudio'
+import { pcmChunksToWav } from './audio/ttsText'
+import {
+  cachedClip, configureGeminiVoice, currentGeminiVoice, forgetClips, geminiVoiceActive,
+  hotClip, prefetchClips, regenerateClips, requestClip,
+} from './audio/voice'
 
 export interface SpeechConfig {
   source: 'gemini' | 'system'
-  apiKey: string
   geminiVoice: string
   systemVoiceKo: string
   systemVoiceDe: string
   speechMode: SpeechMode
   slowMode: 'gemini' | 'stretch'
 }
-let cfg: SpeechConfig = { source: 'system', apiKey: '', geminiVoice: 'Kore', systemVoiceKo: '', systemVoiceDe: '', speechMode: 'both', slowMode: 'gemini' }
+
+let cfg: SpeechConfig = {
+  source: 'system',
+  geminiVoice: 'Kore',
+  systemVoiceKo: '',
+  systemVoiceDe: '',
+  speechMode: 'both',
+  slowMode: 'gemini',
+}
 
 export function configureSpeech(c: SpeechConfig) {
   cfg = c
-  configureGeminiVoice({ enabled: c.source === 'gemini', apiKey: c.apiKey, voice: c.geminiVoice })
+  configureGeminiVoice({ enabled: c.source === 'gemini', voice: c.geminiVoice })
 }
 
 function supported(): boolean {
@@ -31,11 +42,13 @@ function supported(): boolean {
 
 let voiceList: SpeechSynthesisVoice[] = []
 const voiceListeners = new Set<() => void>()
+
 function loadVoices() {
   if (!supported()) return
   voiceList = window.speechSynthesis.getVoices()
   voiceListeners.forEach((f) => f())
 }
+
 if (supported()) {
   loadVoices()
   window.speechSynthesis.addEventListener?.('voiceschanged', loadVoices)
@@ -46,6 +59,7 @@ export function systemVoices(lang: ClipLang): SpeechSynthesisVoice[] {
   if (!voiceList.length) loadVoices()
   return voicesFor(voiceList, lang)
 }
+
 export function onVoicesChanged(f: () => void): () => void {
   voiceListeners.add(f)
   return () => voiceListeners.delete(f)
@@ -55,7 +69,11 @@ function utter(text: string, lang: ClipLang, rate: number, voiceName?: string): 
   const u = new SpeechSynthesisUtterance(text)
   u.lang = lang === 'ko' ? 'ko-KR' : 'de-DE'
   u.rate = rate
-  const v = pickSystemVoice(voiceList.length ? voiceList : window.speechSynthesis.getVoices(), lang, voiceName ?? (lang === 'ko' ? cfg.systemVoiceKo : cfg.systemVoiceDe))
+  const v = pickSystemVoice(
+    voiceList.length ? voiceList : window.speechSynthesis.getVoices(),
+    lang,
+    voiceName ?? (lang === 'ko' ? cfg.systemVoiceKo : cfg.systemVoiceDe),
+  )
   if (v) u.voice = v
   return u
 }
@@ -64,6 +82,7 @@ function utter(text: string, lang: ClipLang, rate: number, voiceName?: string): 
 
 let actx: AudioContext | null = null
 let current: AudioBufferSourceNode | null = null
+let currentEl: HTMLAudioElement | null = null
 let token = 0
 
 function audioCtx(): AudioContext | null {
@@ -76,10 +95,11 @@ function audioCtx(): AudioContext | null {
 function playClip(clip: Clip, my: number): Promise<void> {
   const ctx = audioCtx()
   if (!ctx || my !== token) return Promise.resolve()
-  const n = clip.pcm.length
+  const samples = pcmToFloat32({ samples: clip.pcm, sampleRate: clip.rate, channels: 1 })
+  const n = samples.length
   const buf = ctx.createBuffer(1, n, clip.rate)
   const ch = buf.getChannelData(0)
-  for (let i = 0; i < n; i++) ch[i] = clip.pcm[i] / 32768
+  ch.set(samples)
   // 15 ms ein- und ausblenden, damit nichts knackt
   const fade = Math.min(Math.floor(clip.rate * 0.015), Math.floor(n / 4))
   for (let i = 0; i < fade; i++) {
@@ -101,7 +121,7 @@ function playClip(clip: Clip, my: number): Promise<void> {
 }
 
 function playSystem(text: string, lang: ClipLang, rate: number, my: number, voiceName?: string): Promise<void> {
-  if (!supported() || my !== token) return Promise.resolve()
+  if (!supported() || typeof SpeechSynthesisUtterance === 'undefined' || my !== token) return Promise.resolve()
   return new Promise((resolve) => {
     const u = utter(text, lang, rate, voiceName)
     const done = () => resolve()
@@ -122,7 +142,7 @@ export function stopSpeech() {
   if (supported()) window.speechSynthesis.cancel()
 }
 
-/** Länge, bis zu der die Gemini-Stimme vorliest (im Testlabor geprüft: auch lange Sätze sauber) */
+/** Länge, bis zu der die Gemini-Stimme vorliest */
 export const MAX_NATURAL_CHARS = 160
 export const isSpeakable = (text: string) => !!text.trim() && text.trim().length <= MAX_NATURAL_CHARS
 
@@ -138,8 +158,10 @@ interface Item {
 
 /** Normale Aufnahme langsamer abspielen, Tonhöhe bleibt gleich (Zwischenlösung, bis die langsame Aufnahme fertig ist) */
 function playClipStretched(clip: Clip, speed: number, my: number): Promise<void> {
-  if (my !== token) return Promise.resolve()
-  const wav = pcmToWav([clip.pcm], clip.rate)
+  if (my !== token || typeof Audio === 'undefined' || typeof URL === 'undefined' || typeof Blob === 'undefined') {
+    return Promise.resolve()
+  }
+  const wav = pcmChunksToWav([clip.pcm], clip.rate)
   const url = URL.createObjectURL(new Blob([wav.slice()], { type: 'audio/wav' }))
   return new Promise((resolve) => {
     const a = new Audio(url)
@@ -156,7 +178,6 @@ function playClipStretched(clip: Clip, speed: number, my: number): Promise<void>
     void a.play().catch(done)
   })
 }
-let currentEl: HTMLAudioElement | null = null
 
 async function playSequence(items: Item[]) {
   stopSpeech()
@@ -231,7 +252,7 @@ export function speakSentence(text: string, lang: ClipLang = 'ko') {
   if (t) void playSequence([{ text: t, lang, rate: lang === 'ko' ? 0.9 : 0.95 }])
 }
 
-/** Nur die Systemstimme (z. B. Vergleich im Testlabor) */
+/** Nur die Systemstimme (z. B. zum Vergleich) */
 export function speakSystem(text: string, lang: ClipLang = 'ko') {
   stopSpeech()
   void playSystem(text, lang, lang === 'ko' ? 0.9 : 0.95, token)

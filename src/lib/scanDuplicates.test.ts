@@ -39,7 +39,17 @@ describe('scanDuplicates', () => {
     expect(findDictDuplicates([d('a', '집', 'Haus'), d('b', '가옥', 'Haus'), d('c', '물', 'Wasser')])).toHaveLength(1)
   })
 
-  it('liest die Gemini-Antwort', () => {
+  it('findet mehrere unabhängige Dubletten-Gruppen gleichzeitig', () => {
+    const g = findDuplicates(
+      [s('1', '가옥', 'Haus'), s('2', '배', 'Birne')],
+      [d('a', '집', 'Haus'), d('b', '배', 'Schiff')],
+    )
+    expect(g).toHaveLength(2)
+    expect(g.map((x) => x.kind).sort()).toEqual(['german', 'korean'])
+  })
+
+  it('liest die Gemini-Antwort und ignoriert kaputtes JSON', () => {
     expect(parseDistinguish('```json\n[{"korean":"집","german":"Haus (Gebäude)"}]\n```')).toEqual([{ korean: '집', german: 'Haus (Gebäude)' }])
+    expect(parseDistinguish('kein json')).toEqual([])
   })
 })

@@ -18,14 +18,30 @@ const emit = () => listeners.forEach((l) => l())
 
 export const getActiveTest = () => current
 
+export function subscribeActiveTest(cb: () => void): () => void {
+  listeners.add(cb)
+  return () => listeners.delete(cb)
+}
+
+export function setActiveTest(entry: ActiveTest | null): void {
+  current = entry
+  emit()
+}
+
+export function clearActiveTest(expected?: ActiveTest): void {
+  if (expected && current !== expected) return
+  if (current === null) return
+  current = null
+  emit()
+}
+
+/** Prüft, ob ein Tab während eines aktiven Tests (z. B. Klausur) gesperrt ist. */
+export function isTabLockedByTest(tab: Tab, test: ActiveTest | null = current): boolean {
+  return Boolean(test?.allowedTabs && !test.allowedTabs.includes(tab))
+}
+
 export function useCurrentActiveTest(): ActiveTest | null {
-  return useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb)
-      return () => listeners.delete(cb)
-    },
-    () => current,
-  )
+  return useSyncExternalStore(subscribeActiveTest, getActiveTest, getActiveTest)
 }
 
 export function useActiveTest(active: boolean, label: string, end: () => void, allowedTabs?: Tab[]) {
@@ -39,13 +55,9 @@ export function useActiveTest(active: boolean, label: string, end: () => void, a
       end: () => endRef.current(),
       ...(allowedTabs ? { allowedTabs } : {}),
     }
-    current = entry
-    emit()
+    setActiveTest(entry)
     return () => {
-      if (current === entry) {
-        current = null
-        emit()
-      }
+      clearActiveTest(entry)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, label, tabsKey])

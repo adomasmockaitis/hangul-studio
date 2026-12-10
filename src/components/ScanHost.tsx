@@ -1,12 +1,12 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
-import { Sheet } from './ui'
-import { UploadScanner } from './UploadScanner'
-import { useToast } from './Toasts'
 import { navigate } from '../lib/route'
+import { useToast } from './Toasts'
+import { UploadScanner } from './UploadScanner'
+import { Sheet } from './ui'
 
 /**
- * Der Scanner lebt auf App-Ebene: Schließt man das Fenster oder wechselt die Seite, scannt er im Hintergrund weiter.
- * Ist er fertig, kommt eine Meldung; im Wörterbuch steht oben „Neu eingescannt“, bis man die Wörter geprüft hat.
+ * Der Scanner lebt auf App-/Tab-Ebene: Schließt man das Fenster, scannt er im Hintergrund weiter.
+ * Ist er fertig, kommt eine Toast-Meldung; im Wörterbuch steht oben „Neu eingescannt“, bis man die Wörter geprüft hat.
  */
 interface ScanState {
   open: boolean
@@ -29,8 +29,10 @@ const subscribe = (l: () => void) => {
 }
 
 export const useScanState = () => useSyncExternalStore(subscribe, () => state)
+
 /** Scanner öffnen; der Ordner gilt nur, solange keine erkannten Wörter warten */
-export const openScanner = (folderId: string | null = state.folderId) => set({ open: true, folderId: state.pending || state.busy ? state.folderId : folderId })
+export const openScanner = (folderId: string | null = state.folderId) =>
+  set({ open: true, folderId: state.pending || state.busy ? state.folderId : folderId })
 
 export function ScanHost() {
   const s = useScanState()
@@ -38,18 +40,26 @@ export function ScanHost() {
   const openRef = useRef(s.open)
   openRef.current = s.open
 
-  // Wird im Hintergrund fertig gescannt: Meldung mit „Ansehen“
   const onDone = (count: number) => {
     if (openRef.current) return
     toast.show({
       key: 'scan-done',
       kind: count ? 'success' : 'warning',
       title: count ? 'Datei fertig gescannt' : 'Scan beendet',
-      text: count ? `${count} ${count === 1 ? 'Wort' : 'Wörter'} erkannt – bitte prüfen und speichern.` : 'Es wurden keine Vokabeln gefunden.',
-      action: { label: 'Ansehen', onClick: () => { navigate('/woerter'); openScanner() } },
+      text: count
+        ? `${count} ${count === 1 ? 'Wort' : 'Wörter'} erkannt – bitte prüfen und speichern.`
+        : 'Es wurden keine Vokabeln gefunden.',
+      action: {
+        label: 'Ansehen',
+        onClick: () => {
+          navigate('/woerter')
+          openScanner()
+        },
+      },
       duration: null,
     })
   }
+
   useEffect(() => {
     if (s.open) toast.dismissKey('scan-done')
   }, [s.open, toast])

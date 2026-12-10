@@ -2,12 +2,14 @@
  * Natürliche Sprachausgabe über Gemini: Erzeugungs-Kette, Zwischenspeicher, Modellwahl, Tageszähler.
  * Reine Logik mit austauschbaren Bausteinen (getestet in audio.test.ts); die echten Verbindungen stehen in voice.ts.
  *
- * Ablauf je Text (entschieden im Testlabor, siehe docs/SPEC-v2.md):
+ * Ablauf je Text:
  *   Live API erzeugt → Endprüfung (endet das Audio in Stille?) → Gegenprüfung (hört ein Transcribe-Modell den Text?)
- *   → bis zu 3 Versuche → sonst TTS-Modell (10/Tag) → sonst Systemstimme.
+ *   → bis zu 3/5 Versuche → sonst TTS-Kette über aiRouter → sonst Systemstimme.
  */
-import { collapseRepeat, isVerbatim, tailCheck, withFinalStop } from '../lab/liveTts'
+import { EXCLUDED_MODELS, type GeminiVoice } from '../aiModels'
+import { collapseRepeat, isVerbatim, joinPcm, tailCheck, withFinalStop } from './ttsText'
 
+export type { GeminiVoice }
 export type ClipLang = 'ko' | 'de'
 
 export interface Clip {
@@ -22,14 +24,19 @@ export interface Clip {
   createdAt: number
 }
 
-/** Vier Gemini-Stimmen (2 weiblich, 2 männlich) */
-export const GEMINI_VOICES = [
+export interface GeminiVoiceMeta {
+  id: GeminiVoice
+  label: string
+  desc: string
+}
+
+/** Vier Gemini-Stimmen (2 weiblich, 2 männlich) passend zu GEMINI_VOICES in aiModels.ts */
+export const GEMINI_VOICES: readonly GeminiVoiceMeta[] = [
   { id: 'Kore', label: 'Kore', desc: 'weiblich · klar und ruhig' },
   { id: 'Aoede', label: 'Aoede', desc: 'weiblich · leicht und freundlich' },
   { id: 'Charon', label: 'Charon', desc: 'männlich · sachlich und deutlich' },
   { id: 'Puck', label: 'Puck', desc: 'männlich · lebhaft' },
-] as const
-export type GeminiVoice = (typeof GEMINI_VOICES)[number]['id']
+]
 export const DEFAULT_GEMINI_VOICE: GeminiVoice = 'Kore'
 
 export const normText = (t: string) => t.normalize('NFC').replace(/\s+/g, ' ').trim()
@@ -45,13 +52,14 @@ export function isWordLikeText(text: string): boolean {
   const t = text.trim()
   return !!t && !/[.!?。]$/.test(t) && t.split(/\s+/).length <= 3 && t.length <= 24
 }
+
 /** Text aus einem Schlüssel „gemini|Stimme|Sprache|Text“ */
 export const textOfKey = (key: string) => key.split('|').slice(3).join('|')
 /** Sprache aus einem Schlüssel „gemini|Stimme|Sprache|Text“ */
 export const langOfKey = (key: string) => key.split('|')[2] ?? ''
 /** Stimme aus einem Schlüssel „gemini|Stimme|Sprache|Text“ */
 export const voiceOfKey = (key: string) => key.split('|')[1] ?? ''
-/** Abgeglichen werden nur Wort-Aufnahmen (normal und langsam); Sätze bleiben auf dem Gerät (bei Bedarf neu erzeugt) */
+/** Abgeglichen werden nur Wort-Aufnahmen (normal und langsam); Sätze bleiben auf dem Gerät */
 export const shouldSyncKey = (key: string) => isWordLikeText(textOfKey(key))
 
 /** Ähnlichkeit zweier Texte (0–1), Leerzeichen und Satzzeichen zählen nicht */
@@ -85,6 +93,7 @@ export function closeEnough(text: string, heard: string): boolean {
   const h = n(collapseRepeat(heard))
   return t.length >= 6 && h.endsWith(t.slice(-2)) && similarity(t, h) >= 0.85
 }
+
 export const clipKey = (voice: string, lang: ClipLang, text: string) => `gemini|${voice}|${lang}|${normText(text)}`
 
 // ---------- Erzeugungs-Kette ----------
@@ -96,12 +105,12 @@ export interface Raw {
 
 export interface Generator {
   /** Live API; null bei Fehler */
-  live(text: string): Promise<Raw | null>
+  live(text: string): Promise<(Raw & { model?: string }) | null>
   /** Gegenprüfung: was ein zweites Modell hört; null = Prüfung nicht möglich (dann zählt nur die Endprüfung) */
   heard(raw: Raw): Promise<string | null>
-  /** Ersatz: TTS-Modelle (stark begrenzt); fehlt oder null = nicht verfügbar */
+  /** Ersatz: TTS-Modelle über aiRouter; fehlt oder null = nicht verfügbar */
   tts?(text: string): Promise<(Raw & { model?: string }) | null>
-  /** Name des Live-Modells (wird an der Aufnahme vermerkt) */
+  /** Fallback-Name des Live-Modells (wird an der Aufnahme vermerkt, falls live() kein eigenes model liefert) */
   liveModel?: string
   voice?: string
 }
@@ -111,14 +120,6 @@ export interface ProduceResult {
   tries: number
   /** Gründe der verworfenen Versuche (für Tests und Fehlersuche) */
   rejected: string[]
-}
-
-const join = (chunks: Int16Array[]) => {
-  const n = chunks.reduce((a, c) => a + c.length, 0)
-  const out = new Int16Array(n)
-  let o = 0
-  for (const c of chunks) { out.set(c, o); o += c.length }
-  return out
 }
 
 /** Sätze sind komplexer und dürfen öfter neu erzeugt werden */
@@ -148,22 +149,29 @@ export async function produceClip(text: string, gen: Generator, opts: { attempts
       rejected.push(`gehört: ${heard || '(nichts)'}`)
       continue
     }
-    return { clip: { pcm: join(r.pcm), rate: r.rate, via: 'live', voice: gen.voice, model: gen.liveModel, createdAt: now }, tries, rejected }
+    return {
+      clip: { pcm: joinPcm(r.pcm), rate: r.rate, via: 'live', voice: gen.voice, model: r.model ?? gen.liveModel, createdAt: now },
+      tries,
+      rejected,
+    }
   }
   if (gen.tts) {
     const r = await gen.tts(text)
-    if (r && r.pcm.some((c) => c.length)) return { clip: { pcm: join(r.pcm), rate: r.rate, via: 'tts', voice: gen.voice, model: r.model, createdAt: now }, tries, rejected }
+    if (r && r.pcm.some((c) => c.length)) {
+      return { clip: { pcm: joinPcm(r.pcm), rate: r.rate, via: 'tts', voice: gen.voice, model: r.model, createdAt: now }, tries, rejected }
+    }
     rejected.push('TTS-Modell nicht verfügbar')
   }
   return { clip: null, tries, rejected }
 }
 
-// ---------- Modellwahl ----------
+// ---------- Modellwahl (ohne fest verdrahtete Modell-IDs) ----------
 
 export interface ModelInfo {
   id: string
   methods: string[]
 }
+
 export interface VoiceModels {
   live: string
   check: string | null
@@ -179,25 +187,26 @@ export function ttsTier(id: string): number {
   return 0
 }
 
-/** Neueste passende Modelle aus der Modellliste der API (Namen ändern sich gelegentlich, z. B. „-preview“) */
+/** Neueste passende Modelle aus der Modellliste der API (ausgeschlossene Modelle werden gefiltert) */
 export function pickVoiceModels(all: ModelInfo[]): VoiceModels | null {
-  const bidi = all.filter((m) => m.methods.includes('bidiGenerateContent'))
+  const allowed = all.filter((m) => !EXCLUDED_MODELS.includes(m.id))
+  const bidi = allowed.filter((m) => m.methods.includes('bidiGenerateContent'))
   const version = (id: string) => Number(/gemini-(\d+(?:\.\d+)?)/.exec(id)?.[1] ?? 0)
-  const best = (list: ModelInfo[], prefer: RegExp) =>
-    [...list].sort((a, b) => Number(prefer.test(b.id)) - Number(prefer.test(a.id)) || version(b.id) - version(a.id) || a.id.length - b.id.length)[0]?.id ?? null
-  const live = best(bidi.filter((m) => /live/i.test(m.id) && !/transcribe|translate/i.test(m.id)), /3\.8-live$/)
+  const best = (list: ModelInfo[]) =>
+    [...list].sort((a, b) => version(b.id) - version(a.id) || a.id.length - b.id.length)[0]?.id ?? null
+  const live = best(bidi.filter((m) => /live/i.test(m.id) && !/transcribe|translate/i.test(m.id)))
   if (!live) return null
   return {
     live,
-    check: best(bidi.filter((m) => /transcribe/i.test(m.id)), /3\.5-transcribe-live/),
-    tts: all
+    check: best(bidi.filter((m) => /transcribe/i.test(m.id))),
+    tts: allowed
       .filter((m) => /tts/i.test(m.id) && m.methods.includes('generateContent'))
       .map((m) => m.id)
       .sort((a, b) => version(b) - version(a) || ttsTier(b) - ttsTier(a) || a.localeCompare(b)),
   }
 }
 
-// ---------- Tageszähler für das TTS-Modell ----------
+// ---------- Tageszähler für TTS-Modelle ----------
 
 /** Je TTS-Modell und Tag (kostenloses Kontingent) */
 export const TTS_DAILY_LIMIT = 10
@@ -209,14 +218,17 @@ export interface QuotaState {
   /** Verbrauch je Modell */
   used: Record<string, number>
 }
+
 export const today = (now = Date.now()) => new Date(now).toISOString().slice(0, 10)
 
 export function ttsUsed(q: QuotaState | null, model: string, now = Date.now()): number {
-  return q && q.day === today(now) && q.used && typeof q.used === 'object' ? q.used[model] ?? 0 : 0
+  return q && q.day === today(now) && q.used && typeof q.used === 'object' ? (q.used[model] ?? 0) : 0
 }
+
 export function canUseTts(q: QuotaState | null, model: string, background: boolean, now = Date.now()): boolean {
   return ttsUsed(q, model, now) < (background ? TTS_BACKGROUND_LIMIT : TTS_DAILY_LIMIT)
 }
+
 export function countTts(q: QuotaState | null, model: string, now = Date.now()): QuotaState {
   const d = today(now)
   const used = q && q.day === d && q.used && typeof q.used === 'object' ? { ...q.used } : {}
@@ -282,7 +294,7 @@ export function memoryClipStore(): ClipStore {
 const DB = 'hangul-studio-audio'
 const STORE = 'clips'
 
-/** Aufnahmen in einer eigenen IndexedDB (nicht im Lerndaten-Speicher, wird nicht synchronisiert) */
+/** Aufnahmen in einer eigenen IndexedDB (nicht im Lerndaten-Speicher, wird separat synchronisiert) */
 export function idbClipStore(): ClipStore {
   if (typeof indexedDB === 'undefined') return memoryClipStore()
   let dbp: Promise<IDBDatabase> | null = null
@@ -338,6 +350,7 @@ const RANK: Record<Priority, number> = { play: 3, now: 2, background: 1 }
 export class ClipQueue {
   private items: { key: string; prio: Priority; run: () => Promise<Clip | null>; waiters: ((c: Clip | null) => void)[] }[] = []
   private busy = false
+
   /** Schlüssel, die gerade erzeugt werden oder warten */
   pending(key: string) {
     return this.items.some((x) => x.key === key)
@@ -367,7 +380,7 @@ export class ClipQueue {
     this.busy = true
     try {
       while (this.items.length) {
-        // dringende zuerst, sonst in Reihenfolge
+        // Dringende Aufträge zuerst, sonst in Ankunftsreihenfolge
         let idx = 0
         for (let j = 1; j < this.items.length; j++) if (RANK[this.items[j].prio] > RANK[this.items[idx].prio]) idx = j
         const [it] = this.items.splice(idx, 1)

@@ -1,55 +1,67 @@
 /**
- * Gemini-Stimme zur Laufzeit: Live-Verbindung, Prüfungen, Warteschlange, Zwischenspeicher und Status je Text.
- * Die Logik dahinter steht in clips.ts; hier werden nur die echten Bausteine eingesetzt.
+ * Gemini-Stimme zur Laufzeit: Live-Verbindung (über Ephemeral Tokens), Gegenprüfung,
+ * Warteschlange, Zwischenspeicher, TTS-Ersatzkette (über aiRouter) und Status je Text.
+ * Die reine Logik steht in clips.ts; hier werden die echten Bausteine verbunden.
  */
-import { listAllModels } from '../lab/bench'
+import { MODEL_CHAINS } from '../aiModels'
+import { aiRouter } from '../aiRouter'
 import { getItem, setItem } from '../storage'
 import { AudioSync, forgetSynced, removeRemote, type AudioRemote, type SyncMemory } from './audioSync'
-import { b64ToBytes, bytesToB64, decodeOpus, encodeOpus, opusSupported } from './codec'
-import { LiveSession, SLOW_INSTRUCTION, speakWithTtsModel, verifyAudioLive } from '../lab/liveTts'
 import {
-  ClipQueue, DEFAULT_GEMINI_VOICE, baseVoice, isSlowVoice, langOfKey, slowVoice, shouldSyncKey, textOfKey, TTS_DAILY_LIMIT, canUseTts, clipKey, countTts, idbClipStore, pickVoiceModels, produceClip, ttsUsed,
-  type Clip, type ClipLang, type Generator, type Priority, type QuotaState, type VoiceModels,
+  ClipQueue, DEFAULT_GEMINI_VOICE, TTS_DAILY_LIMIT, baseVoice, canUseTts, clipKey, countTts, idbClipStore, isSlowVoice,
+  langOfKey, produceClip, shouldSyncKey, slowVoice, textOfKey, ttsUsed,
+  type Clip, type ClipLang, type Generator, type Priority, type QuotaState,
 } from './clips'
+import { b64ToBytes, bytesToB64, decodeOpus, encodeOpus, opusSupported } from './codec'
+import { decodeGeminiAudio } from './geminiAudio'
+import { LiveSession, verifyAudioLive, verifyAudioRest } from './liveTts'
+import { SLOW_INSTRUCTION } from './ttsText'
 
-interface Cfg {
+export interface GeminiVoiceConfig {
   enabled: boolean
-  apiKey: string
   voice: string
 }
-let cfg: Cfg = { enabled: false, apiKey: '', voice: DEFAULT_GEMINI_VOICE }
 
-export function configureGeminiVoice(next: Cfg) {
-  const prev = cfg
+let cfg: GeminiVoiceConfig = { enabled: false, voice: DEFAULT_GEMINI_VOICE }
+
+export function configureGeminiVoice(next: GeminiVoiceConfig) {
   cfg = next
-  if (next.apiKey !== prev.apiKey) {
+  if (!next.enabled) {
     closeSession()
-    modelsPromise = null
+    queue.clear()
   }
-  if (!next.enabled) queue.clear()
   notify()
 }
 
-export const geminiVoiceActive = () => cfg.enabled && !!cfg.apiKey.trim()
+export const geminiVoiceActive = () => cfg.enabled && aiRouter.hasKey()
 export const currentGeminiVoice = () => cfg.voice
+
+/** Schließt eine offene Live-Sitzung (z. B. bei Key-Wechsel in den Einstellungen) */
+export function resetLiveSession() {
+  closeSession()
+}
 
 // ---------- Status (für die Anzeige je Wort) ----------
 
 const listeners = new Set<() => void>()
 let version = 0
+
 function notify() {
   version++
   listeners.forEach((f) => f())
 }
+
 export function subscribeClips(f: () => void): () => void {
   listeners.add(f)
   return () => listeners.delete(f)
 }
+
 export const clipsVersion = () => version
 
 /** Schlüssel aller gespeicherten Aufnahmen (beim Start einmal aus IndexedDB gelesen) */
 const ready = new Set<string>()
 let readyLoaded: Promise<void> | null = null
+
 function loadReady(): Promise<void> {
   return (readyLoaded ??= store.keys().then((ks) => {
     ks.forEach((k) => ready.add(k))
@@ -68,41 +80,21 @@ export function clipStatus(text: string, lang: ClipLang, voice = cfg.voice): Cli
   return 'missing'
 }
 
-// ---------- Modelle ----------
+// ---------- Tageszähler TTS-Modelle (über storage.ts) ----------
 
-const K_MODELS = 'hangul-studio:voice-models-v2'
-const MODELS_TTL = 7 * 86_400_000
-let modelsPromise: Promise<VoiceModels | null> | null = null
+const K_QUOTA = 'hangul-studio-v2:tts-quota'
+const readQuota = (): QuotaState | null => getItem<QuotaState | null>(K_QUOTA, null)
+const writeQuota = (q: QuotaState) => setItem(K_QUOTA, q)
 
-function resolveModels(): Promise<VoiceModels | null> {
-  if (modelsPromise) return modelsPromise
-  modelsPromise = (async () => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(K_MODELS) || 'null') as { m: VoiceModels; t: number } | null
-      if (saved?.m?.live && Array.isArray(saved.m.tts) && Date.now() - saved.t < MODELS_TTL) return saved.m
-    } catch { /* ignore */ }
-    try {
-      const m = pickVoiceModels(await listAllModels(cfg.apiKey))
-      if (m) localStorage.setItem(K_MODELS, JSON.stringify({ m, t: Date.now() }))
-      return m
-    } catch {
-      modelsPromise = null // später erneut versuchen
-      return null
-    }
-  })()
-  return modelsPromise
-}
-
-/** Für die Anzeige: gefundene TTS-Modelle und ihr heutiger Verbrauch */
-export async function ttsOverview(): Promise<{ model: string; used: number; limit: number }[]> {
-  const m = await resolveModels()
+/** Für die Anzeige: bekannte TTS-Modelle aus aiModels.ts und ihr heutiger Verbrauch */
+export function ttsOverview(): { model: string; used: number; limit: number }[] {
   const q = readQuota()
-  return (m?.tts ?? []).map((model) => ({ model, used: ttsUsed(q, model), limit: TTS_DAILY_LIMIT }))
+  return MODEL_CHAINS.tts.map((spec) => ({ model: spec.id, used: ttsUsed(q, spec.id), limit: TTS_DAILY_LIMIT }))
 }
 
-// ---------- Live-Verbindung (eine, wird wiederverwendet; neu bei anderer Stimme) ----------
+// ---------- Live-Verbindung (eine, wird wiederverwendet; neu bei anderer Stimme oder anderem Modell) ----------
 
-let session: { s: LiveSession; voice: string; ready: Promise<number> } | null = null
+let session: { s: LiveSession; model: string; voice: string; ready: Promise<number> } | null = null
 let idle: ReturnType<typeof setTimeout> | undefined
 
 function closeSession() {
@@ -111,12 +103,12 @@ function closeSession() {
   session = null
 }
 
-async function liveSession(model: string, voice: string): Promise<LiveSession | null> {
-  if (!session || session.voice !== voice) {
+async function openLiveSession(model: string, voice: string): Promise<LiveSession | null> {
+  if (!session || session.voice !== voice || session.model !== model) {
     closeSession()
     // Langsame Variante: gleiche Stimme, Anweisung „langsam und deutlich“
-    const s = new LiveSession(cfg.apiKey, model, baseVoice(voice), isSlowVoice(voice) ? SLOW_INSTRUCTION : undefined)
-    session = { s, voice, ready: s.open() }
+    const s = new LiveSession(model, baseVoice(voice), isSlowVoice(voice) ? SLOW_INSTRUCTION : undefined)
+    session = { s, model, voice, ready: s.open() }
   }
   try {
     await session.ready
@@ -127,49 +119,72 @@ async function liveSession(model: string, voice: string): Promise<LiveSession | 
   }
 }
 
-// ---------- Tageszähler TTS-Modelle ----------
-
-const K_QUOTA = 'hangul-studio:tts-quota-v2'
-const readQuota = (): QuotaState | null => {
-  try {
-    return JSON.parse(localStorage.getItem(K_QUOTA) || 'null')
-  } catch {
-    return null
-  }
-}
-
 // ---------- Erzeugen ----------
 
 /** Alle Bausteine nutzen dieselbe, beim Auftrag festgelegte Stimme */
-function generator(models: VoiceModels, voice: string, background: boolean): Generator {
+function generator(voice: string, background: boolean): Generator {
   return {
     voice,
-    liveModel: models.live,
     async live(text) {
-      const s = await liveSession(models.live, voice)
-      if (!s) return null
-      const r = await s.speak(text)
-      if (r.error) {
+      let skipModel: string | null = null
+      // Laufende Sitzung wiederverwenden, sofern Modell noch aktiv ist
+      if (session && session.voice === voice && !aiRouter.isOpen(session.model)) {
+        const activeModel = session.model
+        try {
+          await session.ready
+          const r = await session.s.speak(text)
+          if (!r.error && r.pcm.some((c) => c.length)) {
+            aiRouter.reportLive(activeModel, true)
+            return { pcm: r.pcm, rate: r.sampleRate, model: activeModel }
+          }
+          aiRouter.reportLive(activeModel, false, r.error === 'Zeitüberschreitung' ? 'timeout' : 'overloaded')
+        } catch {
+          aiRouter.reportLive(activeModel, false, 'overloaded')
+        }
         closeSession()
-        return null
+        skipModel = activeModel
       }
-      return { pcm: r.pcm, rate: r.sampleRate }
+      // Fallback-Kette über aiRouter.liveOrder() abarbeiten
+      for (const model of aiRouter.liveOrder()) {
+        if (model === skipModel) continue
+        const s = await openLiveSession(model, voice)
+        if (!s) {
+          aiRouter.reportLive(model, false, 'overloaded')
+          continue
+        }
+        const r = await s.speak(text)
+        if (!r.error && r.pcm.some((c) => c.length)) {
+          aiRouter.reportLive(model, true)
+          return { pcm: r.pcm, rate: r.sampleRate, model }
+        }
+        closeSession()
+        aiRouter.reportLive(model, false, r.error === 'Zeitüberschreitung' ? 'timeout' : 'overloaded')
+      }
+      return null
     },
     async heard(raw) {
-      if (!models.check) return null
-      return verifyAudioLive(cfg.apiKey, models.check, raw.pcm, raw.rate).catch(() => null)
+      try {
+        return await verifyAudioLive(raw.pcm, raw.rate)
+      } catch {
+        // Fallback auf REST-Transkription über aiRouter
+        return verifyAudioRest(raw.pcm, raw.rate).catch(() => null)
+      }
     },
-    // Ersatzmodelle nur für normales Tempo (für langsam spielt die App stattdessen die normale Aufnahme gedehnt ab)
-    tts: models.tts.length && !isSlowVoice(voice)
+    // Ersatzmodelle nur für normales Tempo (für langsam spielt die App die normale Aufnahme gedehnt ab)
+    tts: !isSlowVoice(voice)
       ? async (text) => {
-          // bestes Modell zuerst, jedes mit eigenem Tageskontingent
-          for (const model of models.tts) {
-            if (!canUseTts(readQuota(), model, background)) continue
-            try { localStorage.setItem(K_QUOTA, JSON.stringify(countTts(readQuota(), model))) } catch { /* ignore */ }
-            const r = await speakWithTtsModel(cfg.apiKey, model, voice, text)
-            if (!r.error && r.pcm.length) return { pcm: r.pcm, rate: r.sampleRate, model }
+          const q = readQuota()
+          const hasQuota = aiRouter.order('tts').some((spec) => canUseTts(q, spec.id, background))
+          if (!hasQuota) return null
+          try {
+            const res = await aiRouter.speak(text, baseVoice(voice))
+            writeQuota(countTts(readQuota(), res.model))
+            const decoded = decodeGeminiAudio(res.data.mimeType, res.data.base64)
+            if (!decoded.samples.length) return null
+            return { pcm: [decoded.samples], rate: decoded.sampleRate, model: res.model }
+          } catch {
+            return null
           }
-          return null
         }
       : undefined,
   }
@@ -184,6 +199,7 @@ const remember = (k: string, c: Clip) => {
   hot.set(k, c)
   if (hot.size > HOT_MAX) hot.delete(hot.keys().next().value as string)
 }
+
 /** Fehlgeschlagene Texte nicht ständig neu versuchen */
 const failed = new Map<string, number>()
 const RETRY_AFTER = 3_600_000
@@ -214,7 +230,7 @@ export async function cachedClip(text: string, lang: ClipLang, voice = cfg.voice
  */
 export async function requestClip(text: string, lang: ClipLang, prio: Priority, opts: { voice?: string; force?: boolean; regenerate?: boolean } = {}): Promise<Clip | null> {
   const voice = opts.voice ?? cfg.voice
-  if (!cfg.apiKey.trim() || (!opts.force && !cfg.enabled) || !text.trim()) return null
+  if (!aiRouter.hasKey() || (!opts.force && !cfg.enabled) || !text.trim()) return null
   const k = clipKey(voice, lang, text)
   if (!opts.regenerate) {
     const c = await cachedClip(text, lang, voice)
@@ -251,9 +267,8 @@ export async function requestClip(text: string, lang: ClipLang, prio: Priority, 
   return clip
 
   async function runJob(): Promise<Clip | null> {
-    const models = await resolveModels()
-    if (!models || !cfg.apiKey.trim()) return null
-    const { clip } = await produceClip(text, generator(models, voice, prio === 'background'))
+    if (!aiRouter.hasKey()) return null
+    const { clip } = await produceClip(text, generator(voice, prio === 'background'))
     if (!clip) {
       failed.set(k, Date.now())
       return null
@@ -275,28 +290,33 @@ export async function requestClip(text: string, lang: ClipLang, prio: Priority, 
 
 // ---------- Erst holen, dann erzeugen ----------
 
-/** Offen, sobald der erste Abgleich gelaufen ist – oder nach kurzer Zeit, wenn kein Konto/Drive verbunden ist */
-let gateOpen = false
+/** Offen, sobald der erste Abgleich gelaufen ist – oder nach kurzer Zeit, wenn kein Konto verbunden ist */
+let gateOpen = typeof window === 'undefined'
 let openGateFn: () => void = () => undefined
 const syncGate = new Promise<void>((resolve) => {
   openGateFn = resolve
 })
+
 function openGate() {
   if (gateOpen) return
   gateOpen = true
   openGateFn()
 }
-setTimeout(() => {
-  // ohne Ziel kein Warten; mit Ziel läuft der Abgleich und öffnet selbst (spätestens nach 30 s trotzdem)
-  if (!slots.account && !slots.drive) openGate()
-  else setTimeout(openGate, 25_000)
-}, 5_000)
+
+if (typeof window !== 'undefined') {
+  setTimeout(() => {
+    // Ohne Ziel kein Warten; mit Konto läuft der Abgleich und öffnet selbst (spätestens nach 30 s trotzdem)
+    if (!slots.account) openGate()
+    else setTimeout(openGate, 25_000)
+  }, 5_000)
+}
 
 // ---------- Fortschritt (Anzeige „Stimmen werden erstellt“) ----------
 
 export type ProgressKind = ClipLang | 'slow'
 const emptyCounts = (): Record<ProgressKind, number> => ({ ko: 0, de: 0, slow: 0 })
 let batch = { total: emptyCounts(), done: emptyCounts(), startedAt: 0, finishedAt: 0, durations: [] as number[] }
+
 function startBatch() {
   batch = { total: emptyCounts(), done: emptyCounts(), startedAt: Date.now(), finishedAt: 0, durations: batch.durations.slice(-6) }
 }
@@ -305,7 +325,7 @@ export interface ClipProgress {
   total: Record<ProgressKind, number>
   done: Record<ProgressKind, number>
   remaining: number
-  /** geschätzte Restzeit in ms; null, solange noch nichts gemessen ist */
+  /** Geschätzte Restzeit in ms; null, solange noch nichts gemessen ist */
   etaMs: number | null
   running: boolean
   startedAt: number
@@ -368,14 +388,14 @@ export async function coverage(items: { text: string; lang: ClipLang }[]): Promi
 }
 
 /**
- * Aufnahmen gelöschter Wörter entfernen – auf dem Gerät (alle Stimmen) und im Abgleich (Konto/Drive).
+ * Aufnahmen gelöschter Wörter entfernen – auf dem Gerät (alle Stimmen) und im Konto-Abgleich.
  * Liefert die Zahl der gelöschten Aufnahmen auf dem Gerät.
  */
 export async function forgetClips(items: { text: string; lang: ClipLang }[]): Promise<number> {
   if (!items.length) return 0
   const want = new Set(items.map((it) => `${it.lang}|${textOfKey(clipKey('', it.lang, it.text))}`))
   const local = (await store.keys()).filter((k) => want.has(`${langOfKey(k)}|${textOfKey(k)}`))
-  // im Abgleich auch die Aufnahmen der eingestellten Stimme, die evtl. nur ein anderes Gerät hat
+  // Im Abgleich auch die Aufnahmen der eingestellten Stimme, die evtl. nur ein anderes Gerät hat
   const remote = new Set(local)
   for (const it of items) {
     remote.add(clipKey(cfg.voice, it.lang, it.text))
@@ -387,7 +407,7 @@ export async function forgetClips(items: { text: string; lang: ClipLang }[]): Pr
     hot.delete(k)
     failed.delete(k)
   }
-  const r = slots.account ?? slots.drive
+  const r = slots.account
   if (syncer && r) {
     const memKey = `hangul-studio:audio-sync:${syncer.id}`
     setItem(memKey, forgetSynced(getItem<SyncMemory>(memKey, { known: {}, synced: [] }), [...remote]))
@@ -405,34 +425,38 @@ export async function clearClips() {
   notify()
 }
 
-// ---------- Abgleich der Aufnahmen zwischen Geräten ----------
+// ---------- Abgleich der Aufnahmen zwischen Geräten (nur Hangul-Studio-Konto) ----------
 
-const slots: { account: AudioRemote | null; drive: AudioRemote | null } = { account: null, drive: null }
+const slots: { account: AudioRemote | null } = { account: null }
 /** Texte der Vokabeln (Koreanisch und gekürztes Deutsch) – nur deren Aufnahmen werden abgeglichen */
 let syncTexts: Set<string> | null = null
+
 export function setSyncTexts(texts: Set<string>) {
   syncTexts = texts
 }
+
 let syncer: { id: string; s: AudioSync } | null = null
 let syncBusy = false
 let pushTimer: ReturnType<typeof setTimeout> | undefined
+
 export interface AudioSyncInfo {
   active: boolean
   /** Browser kann kein Opus (dann bleiben Aufnahmen auf dem Gerät) */
   unsupported?: boolean
   lastSync: number | null
   error: string
-  where: 'account' | 'drive' | null
+  where: 'account' | null
 }
+
 let syncInfo: AudioSyncInfo = { active: false, lastSync: null, error: '', where: null }
 export const audioSyncInfo = () => syncInfo
 
 const codec = { encode: encodeOpus, decode: decodeOpus, toB64: bytesToB64, fromB64: b64ToBytes }
 
-/** Konto oder Drive als Ziel für die Aufnahmen setzen (null = nicht verbunden). Das Konto hat Vorrang. */
-export function setAudioRemote(slot: 'account' | 'drive', remote: AudioRemote | null) {
+/** Konto als Ziel für die Aufnahmen setzen (null = nicht verbunden) */
+export function setAudioRemote(slot: 'account', remote: AudioRemote | null) {
   slots[slot] = remote
-  const r = slots.account ?? slots.drive
+  const r = slots.account
   if (!r) {
     syncer = null
     syncInfo = { active: false, lastSync: null, error: '', where: null }
@@ -453,9 +477,9 @@ export function setAudioRemote(slot: 'account' | 'drive', remote: AudioRemote | 
       filter: (k) => shouldSyncKey(k) && (!syncTexts || syncTexts.has(textOfKey(k))),
     }),
   }
-  syncInfo = { active: true, lastSync: null, error: '', where: slots.account ? 'account' : 'drive' }
+  syncInfo = { active: true, lastSync: null, error: '', where: 'account' }
   notify()
-  setTimeout(() => void syncAudioNow(), 800)
+  if (typeof window !== 'undefined') setTimeout(() => void syncAudioNow(), 800)
 }
 
 /** Holen und hochladen; leise bei Fehlern (die App funktioniert ohne Abgleich weiter) */
@@ -488,10 +512,12 @@ function scheduleAudioPush() {
   pushTimer = setTimeout(() => void syncAudioNow(), 20_000)
 }
 
-if (typeof window !== 'undefined') {
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   setInterval(() => { if (document.visibilityState === 'visible') void syncAudioNow() }, 10 * 60_000)
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - (syncInfo.lastSync ?? 0) > 60_000) void syncAudioNow() })
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - (syncInfo.lastSync ?? 0) > 60_000) void syncAudioNow()
+  })
 }
 
-// Beim Laden der App: vorhandene Aufnahmen kennen
+// Beim Laden der App im Browser: vorhandene Aufnahmen kennen
 if (typeof indexedDB !== 'undefined') void loadReady()

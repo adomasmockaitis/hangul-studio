@@ -25,4 +25,3 @@ export function matchesGerman(input: string, german: string): boolean {
   const variants = [german, ...german.split(/[,;/]/)].map(norm).filter((v) => v.length >= 3 || v === norm(german))
   return variants.some((v) => v === x || (v.length >= 6 && x.length >= 6 && lev(v, x) <= 1))
 }
-

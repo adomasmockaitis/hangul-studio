@@ -24,7 +24,13 @@ export async function recognizeInk(strokes: InkPoint[][], width: number, height:
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         options: 'enable_pre_space',
-        requests: [{ writing_guide: { writing_area_width: Math.round(width), writing_area_height: Math.round(height) }, ink, language: 'ko' }],
+        requests: [
+          {
+            writing_guide: { writing_area_width: Math.round(width), writing_area_height: Math.round(height) },
+            ink,
+            language: 'ko',
+          },
+        ],
       }),
       signal: ctrl.signal,
     })

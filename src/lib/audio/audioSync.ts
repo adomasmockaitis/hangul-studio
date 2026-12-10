@@ -1,5 +1,5 @@
 /**
- * Gemini-Aufnahmen zwischen Geräten abgleichen (Konto oder Google Drive).
+ * Gemini-Aufnahmen zwischen Geräten über das Hangul-Studio-Konto abgleichen.
  * Aufnahmen werden als Opus komprimiert und auf 64 Pakete verteilt; ein Inhaltsverzeichnis („manifest“)
  * hält fest, wann welches Paket zuletzt geändert wurde. So lädt ein Gerät nur geänderte Pakete.
  */
@@ -15,14 +15,16 @@ export interface PackEntry {
   m?: string
   t: number
 }
+
 export interface Pack {
   clips: Record<string, PackEntry>
 }
+
 export interface Manifest {
   packs: Record<string, number>
 }
 
-/** Entfernter Speicher für Pakete (Firestore-Dokumente oder Drive-Dateien) */
+/** Entfernter Speicher für Pakete im Hangul-Studio-Konto (Firestore-Dokumente) */
 export interface AudioRemote {
   /** Kennung, unter der sich ein Gerät merkt, was es schon kennt */
   id: string
@@ -92,7 +94,7 @@ export class AudioSync {
       for (const [key, e] of Object.entries(pack.clips)) {
         synced.add(key)
         if (local.has(key)) {
-          // nur ersetzen, wenn die entfernte Aufnahme neuer ist (z. B. auf einem anderen Gerät neu erzeugt)
+          // Nur ersetzen, wenn die entfernte Aufnahme neuer ist (z. B. auf einem anderen Gerät neu erzeugt)
           const mine = await this.store.get(key)
           if (mine && mine.createdAt >= e.t) continue
         }

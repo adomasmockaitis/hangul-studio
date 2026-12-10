@@ -1,17 +1,36 @@
-import type { Activity, Folder, Settings, WordItem } from '../types'
+import type { Activity, CurriculumState, Folder, HangulProgress, SentenceHistory, Settings, SpeakingState, StoryProgress, WordItem } from '../types'
 import { newerCard } from './fsrs'
-import { emptyParticleState, mergeParticleStates, sanitizeParticleState, type ParticleState } from './particles/engine'
+import { emptyParticleState, mergeParticleStates, particleFingerprint, sanitizeParticleState, type ParticleState } from './legacy/particleState'
+import {
+  emptyCurriculum, emptyHangul, emptySpeaking, emptyStories, mergeCurriculum, mergeHangul, mergeSentenceHistory, mergeSpeaking, mergeStories,
+  sanitizeCurriculum, sanitizeHangul, sanitizeSentenceHistory, sanitizeSpeaking, sanitizeStories,
+} from './mergeV3'
 import type { ReviewLogEntry } from './fsrs'
 import { mergeConjLogs, sanitizeConjLog, type ConjLogEntry } from './conjWeak'
 
-/** Einstellungen, die nur auf dem jeweiligen Gerät bleiben und nie synchronisiert werden */
-export const LOCAL_ONLY_SETTINGS = ['googleClientId', 'syncApiKey', 'systemVoiceKo', 'systemVoiceDe'] as const
+/**
+ * Einstellungen, die nur auf dem jeweiligen Gerät bleiben und nie im Sync-Stand landen.
+ * Der API-Key wird nie über den Sync-Stand übertragen, sondern nur per Opt-in in einem eigenen,
+ * geschützten Konto-Dokument (siehe firebase.ts → saveAccountApiKey). Alte v1-Schlüssel stehen hier,
+ * damit sie aus geladenen Ständen entfernt werden.
+ */
+export const LOCAL_ONLY_SETTINGS = ['geminiApiKey', 'syncApiKeyInAccount', 'systemVoiceKo', 'systemVoiceDe', 'googleClientId', 'syncApiKey'] as const
 
-/** Inhalt der Sync-Datei in Google Drive */
+/** Entfernt gerätespezifische Einstellungen (vor dem Hochladen und nach dem Laden) */
+export function stripLocalSettings(settings: Partial<Settings>): Partial<Settings> {
+  const out = { ...settings } as Record<string, unknown>
+  for (const k of LOCAL_ONLY_SETTINGS) delete out[k]
+  return out as Partial<Settings>
+}
+
+/**
+ * Sync-Stand (Konto). `version` 2 = v1-App, 3 = v2-App mit additiven Blöcken.
+ * Die v3-Blöcke sind optional: Stände aus v1 haben sie nicht, v1 ignoriert sie.
+ */
 export interface SyncPayload {
   app: 'hangul-studio'
   kind: 'sync'
-  version: 2
+  version: 2 | 3
   updatedAt: number
   words: WordItem[]
   /** Gelöschte Wörter (Schlüssel = koreanisches Wort, Wert = Zeitpunkt des Löschens) */
@@ -29,7 +48,17 @@ export interface SyncPayload {
   reviewLog?: ReviewLogEntry[]
   /** Protokoll der Beugungs-Antworten (für „Noch unsicher“ im Beugungs-Trainer) */
   conjLog?: ConjLogEntry[]
+  // ---------- v3 (additiv) ----------
+  curriculum?: CurriculumState
+  hangul?: HangulProgress
+  stories?: StoryProgress
+  speaking?: SpeakingState
+  sentenceHistory?: SentenceHistory
 }
+
+/** Namen der additiven v3-Blöcke */
+export const V3_KEYS = ['curriculum', 'hangul', 'stories', 'speaking', 'sentenceHistory'] as const
+export type V3Key = (typeof V3_KEYS)[number]
 
 /** So viele Quiz-Antworten werden höchstens aufbewahrt (die ältesten fallen weg) */
 export const REVIEW_LOG_MAX = 5000
@@ -132,9 +161,12 @@ export function mergePayloads(local: SyncPayload, remote: SyncPayload, now = Dat
   const activity: Activity = { ...remote.activity }
   for (const [k, v] of Object.entries(local.activity)) activity[k] = Math.max(activity[k] ?? 0, Number(v) || 0)
 
-  // 5) Einstellungen: der zuletzt geänderte Stand gewinnt komplett
+  // 5) Einstellungen: der zuletzt geänderte Stand gewinnt komplett (gerätespezifische nie)
   const useRemote = remote.settingsUpdatedAt > local.settingsUpdatedAt
-  const settings = useRemote ? { ...local.settings, ...remote.settings } : { ...remote.settings, ...local.settings }
+  const ls = stripLocalSettings(local.settings), rs = stripLocalSettings(remote.settings)
+  // gerätespezifische Werte dieses Geräts bleiben lokal erhalten (werden beim Hochladen wieder entfernt)
+  const localOnly = Object.fromEntries(LOCAL_ONLY_SETTINGS.filter((k) => k in local.settings).map((k) => [k, (local.settings as Record<string, unknown>)[k]]))
+  const settings = { ...(useRemote ? { ...ls, ...rs } : { ...rs, ...ls }), ...localOnly } as Partial<Settings>
 
   // 6) Ordner
   const { folders, deletedFolders } = mergeFolders(local.folders ?? [], remote.folders ?? [], local.deletedFolders ?? {}, remote.deletedFolders ?? {}, now)
@@ -142,8 +174,13 @@ export function mergePayloads(local: SyncPayload, remote: SyncPayload, now = Dat
   return {
     app: 'hangul-studio',
     kind: 'sync',
-    version: 2,
+    version: 3,
     updatedAt: Math.max(local.updatedAt, remote.updatedAt),
+    curriculum: local.curriculum || remote.curriculum ? mergeCurriculum(local.curriculum ?? emptyCurriculum(), remote.curriculum ?? emptyCurriculum()) : undefined,
+    hangul: local.hangul || remote.hangul ? mergeHangul(local.hangul ?? emptyHangul(), remote.hangul ?? emptyHangul()) : undefined,
+    stories: local.stories || remote.stories ? mergeStories(local.stories ?? emptyStories(), remote.stories ?? emptyStories(), now) : undefined,
+    speaking: local.speaking || remote.speaking ? mergeSpeaking(local.speaking ?? emptySpeaking(), remote.speaking ?? emptySpeaking()) : undefined,
+    sentenceHistory: local.sentenceHistory || remote.sentenceHistory ? mergeSentenceHistory(local.sentenceHistory ?? {}, remote.sentenceHistory ?? {}) : undefined,
     folders,
     deletedFolders,
     reviewLog: local.reviewLog || remote.reviewLog ? mergeReviewLogs(local.reviewLog ?? [], remote.reviewLog ?? []) : undefined,
@@ -164,19 +201,25 @@ export function fingerprint(p: SyncPayload): string {
     w: [...p.words].sort((a, b) => a.korean.localeCompare(b.korean)),
     d: sortKeys(p.deleted),
     a: sortKeys(p.activity),
-    s: sortKeys(p.settings as Record<string, unknown>),
+    s: sortKeys(stripLocalSettings(p.settings) as Record<string, unknown>),
     t: p.settingsUpdatedAt,
     f: [...(p.folders ?? [])].sort((a, b) => a.id.localeCompare(b.id)),
     fd: sortKeys(p.deletedFolders ?? {}),
-    pa: p.particles ? particleFingerprint(p.particles) : null,
+    // stabil sortiert: verschachtelte Schlüssel (lessons, stats) kommen nach Merge/Laden in anderer Reihenfolge an
+    pa: p.particles ? stableStringify(particleFingerprint(p.particles)) : null,
     rl: p.reviewLog ? [p.reviewLog.length, p.reviewLog[p.reviewLog.length - 1]?.t ?? 0, p.reviewLog.reduce((n, e) => n + e.g, 0)] : null,
     cl: p.conjLog ? [p.conjLog.length, p.conjLog[p.conjLog.length - 1]?.t ?? 0, p.conjLog.filter((e) => e.ok).length] : null,
+    v3: V3_KEYS.map((k) => (p[k] ? stableStringify(p[k]) : null)),
   })
 }
 
-function particleFingerprint(s: ParticleState) {
-  const sort = <T,>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)))
-  return { ...s, progress: sort(s.progress as Record<string, unknown>), stats: sort(s.stats), ai: s.ai.map((x) => x.id).sort() }
+/** JSON mit sortierten Objektschlüsseln (stabil für Vergleiche) */
+export function stableStringify(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableStringify).join(',')}]`
+  if (v && typeof v === 'object') {
+    return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stableStringify((v as Record<string, unknown>)[k])}`).join(',')}}`
+  }
+  return JSON.stringify(v) ?? 'null'
 }
 
 /** Größter Zeitstempel in einem Stand (für die logische Uhr) */
@@ -190,10 +233,10 @@ export function maxStamp(words: WordItem[], deleted: Record<string, number>, set
 }
 
 export function emptyPayload(): SyncPayload {
-  return { app: 'hangul-studio', kind: 'sync', version: 2, updatedAt: 0, words: [], deleted: {}, activity: {}, settings: {}, settingsUpdatedAt: 0 }
+  return { app: 'hangul-studio', kind: 'sync', version: 3, updatedAt: 0, words: [], deleted: {}, activity: {}, settings: {}, settingsUpdatedAt: 0 }
 }
 
-/** Prüft/normalisiert eine aus Drive geladene Datei */
+/** Prüft/normalisiert einen geladenen Sync-Stand (v1-Konto = version 2, v2-App = version 3) */
 export function parsePayload(raw: unknown): SyncPayload | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Partial<SyncPayload>
@@ -204,7 +247,8 @@ export function parsePayload(raw: unknown): SyncPayload | null {
     words: r.words as WordItem[],
     deleted: r.deleted && typeof r.deleted === 'object' ? r.deleted : {},
     activity: r.activity && typeof r.activity === 'object' ? r.activity : {},
-    settings: r.settings && typeof r.settings === 'object' ? r.settings : {},
+    version: r.version === 2 ? 2 : 3,
+    settings: r.settings && typeof r.settings === 'object' ? stripLocalSettings(r.settings) : {},
     settingsUpdatedAt: typeof r.settingsUpdatedAt === 'number' ? r.settingsUpdatedAt : 0,
     updatedAt: typeof r.updatedAt === 'number' ? r.updatedAt : 0,
     folders: Array.isArray(r.folders) ? (r.folders as Folder[]).filter((f) => f && typeof f.id === 'string' && typeof f.name === 'string') : [],
@@ -214,5 +258,10 @@ export function parsePayload(raw: unknown): SyncPayload | null {
       ? (r.reviewLog as ReviewLogEntry[]).filter((e) => e && typeof e.w === 'string' && (e.d === 'deko' || e.d === 'kode') && typeof e.t === 'number' && typeof e.g === 'number')
       : undefined,
     conjLog: r.conjLog ? sanitizeConjLog(r.conjLog) : undefined,
+    curriculum: r.curriculum ? sanitizeCurriculum(r.curriculum) : undefined,
+    hangul: r.hangul ? sanitizeHangul(r.hangul) : undefined,
+    stories: r.stories ? sanitizeStories(r.stories) : undefined,
+    speaking: r.speaking ? sanitizeSpeaking(r.speaking) : undefined,
+    sentenceHistory: r.sentenceHistory ? sanitizeSentenceHistory(r.sentenceHistory) : undefined,
   }
 }

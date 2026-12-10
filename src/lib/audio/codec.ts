@@ -2,6 +2,8 @@
  * Aufnahmen für den Abgleich komprimieren: PCM ⇄ Opus (WebCodecs), etwa 15-mal kleiner.
  * Format: Folge von [Länge (2 Byte, little endian)][Opus-Paket]. Ohne WebCodecs wird nicht synchronisiert.
  */
+import { base64ToBytes } from './geminiAudio'
+import { bytesToBase64 } from './ttsText'
 
 export const OPUS_BITRATE = 24_000
 const SUPPORTED_RATES = [8000, 12000, 16000, 24000, 48000]
@@ -18,6 +20,9 @@ export async function opusSupported(rate = 24000): Promise<boolean> {
 }
 
 export async function encodeOpus(pcm: Int16Array, rate: number): Promise<Uint8Array> {
+  if (typeof AudioEncoder === 'undefined' || typeof AudioData === 'undefined') {
+    throw new Error('WebCodecs AudioEncoder ist in dieser Umgebung nicht verfügbar')
+  }
   // 60 ms Stille anhängen: Opus verzögert intern ein paar Millisekunden, so geht vom Wortende nichts verloren
   const padded = new Int16Array(pcm.length + Math.round(rate * 0.06))
   padded.set(pcm)
@@ -56,6 +61,9 @@ export async function encodeOpus(pcm: Int16Array, rate: number): Promise<Uint8Ar
 
 /** Liefert PCM mit der Abtastrate des Decoders (Browser geben Opus oft mit 48 kHz aus) */
 export async function decodeOpus(bytes: Uint8Array, rate: number): Promise<{ pcm: Int16Array; rate: number }> {
+  if (typeof AudioDecoder === 'undefined' || typeof EncodedAudioChunk === 'undefined') {
+    throw new Error('WebCodecs AudioDecoder ist in dieser Umgebung nicht verfügbar')
+  }
   const parts: Float32Array[] = []
   let outRate = rate
   let failure: unknown = null
@@ -74,7 +82,8 @@ export async function decodeOpus(bytes: Uint8Array, rate: number): Promise<{ pcm
   let t = 0
   while (o + 2 <= bytes.length) {
     const len = bytes[o] | (bytes[o + 1] << 8)
-    const pkt = bytes.subarray(o + 2, o + 2 + len)
+    // Kopie als eigenständigen ArrayBuffer für strikte TypeScript-BufferSource-Typen
+    const pkt = bytes.slice(o + 2, o + 2 + len)
     dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: t, data: pkt }))
     t += 20_000
     o += 2 + len
@@ -90,13 +99,9 @@ export async function decodeOpus(bytes: Uint8Array, rate: number): Promise<{ pcm
 }
 
 export function bytesToB64(b: Uint8Array): string {
-  let s = ''
-  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000))
-  return btoa(s)
+  return bytesToBase64(b)
 }
+
 export function b64ToBytes(s: string): Uint8Array {
-  const bin = atob(s)
-  const out = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-  return out
+  return base64ToBytes(s)
 }

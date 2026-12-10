@@ -1,4 +1,4 @@
-﻿export type Pt = [number, number]
+export type Pt = [number, number]
 /** Jeder Strich ist eine Polylinie im 100x100-Raster */
 export type Stroke = Pt[]
 
@@ -23,7 +23,7 @@ export const JAMO_STROKES: Record<string, Stroke[]> = {
   // ㅅ = ㅈ ohne die obere Linie: gleiche Striche, gleiche Reihenfolge (langer Strich, dann zweiter Strich)
   'ㅅ': [[[75, 10], [15, 90]], [[48, 46], [86, 93]]],
   'ㅇ': [circle(50, 50, 30)],
-  // ㅈ/ㅊ: nach deiner Handschrift vermessen (ス-Form: langer, GERADER Strich vom rechten Ende der Linie nach links unten)
+  // ㅈ/ㅊ: handschriftliche ス-Form (langer, gerader Strich vom rechten Ende nach links unten)
   'ㅈ': [[[15, 12], [83, 12]], [[79, 10], [15, 90]], [[50, 46], [86, 93]]],
   'ㅊ': [[[38, 7], [47, 14], [55, 24]], [[18, 32], [71, 32]], [[70, 37], [19, 91]], [[49, 60], [82, 92]]],
   'ㅋ': [[[16, 10], [82, 9], [81, 22], [80, 34], [76, 47], [71, 59], [63, 74], [52, 87]], [[28, 47], [77, 45]]],
@@ -50,6 +50,7 @@ export function strokePath(s: Stroke): string {
 
 /** Pfeilspitze am Ende eines Strichs */
 export function arrowHead(s: Stroke, size = 7): string {
+  if (s.length < 2) return ''
   const [x2, y2] = s[s.length - 1]
   // Richtung aus dem letzten Segment mit sichtbarer Länge
   let [x1, y1] = s[s.length - 2]
