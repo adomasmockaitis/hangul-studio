@@ -1,3 +1,4 @@
+import { seenOnly } from '../../lib/seen'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Check, Play, RotateCcw, Snail, Volume2, X } from 'lucide-react'
 import { ExerciseShell, type ExerciseFeedback, type ExercisePhase } from '../../components/ExerciseShell'
@@ -160,7 +161,7 @@ export function ConjugationTrainer({ onExit }: ConjugationTrainerProps) {
   const palmGuard = useMemo(() => createPalmGuard(), [])
 
   const activeUserVerbs = useMemo(
-    () => activeOnly(words, folders).filter(isConjugable),
+    () => seenOnly(activeOnly(words, folders)).filter(isConjugable),
     [words, folders],
   )
 

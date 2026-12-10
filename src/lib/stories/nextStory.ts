@@ -1,3 +1,4 @@
+import { seenOnly } from '../seen'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CURRICULUM_MODULES } from '../../data/curriculumModules'
 import type { CurriculumState, Folder, StoryProgress } from '../../types'
@@ -15,16 +16,15 @@ import {
 export const MIN_WORDS_FOR_HIGHER_LEVEL = 120
 
 /**
- * Wählt die aktiven Wörter des Nutzers für eine Geschichte aus.
- * Pausierte Ordner (inkl. Unterordner) werden über `activeOnly` ausgeschlossen.
- * Fallback: Sind keine aktiven Wörter vorhanden, werden alle Wörter zurückgegeben.
+ * Wählt die bekannten Wörter des Nutzers für eine Geschichte aus: aktive Ordner (pausierte inkl.
+ * Unterordner fallen weg) und nur gesehene Wörter (Gesehen-Regel, lib/seen.ts). Es gibt keine
+ * Mindestanzahl – bei wenigen Wörtern ergänzt die KI Grundwörter, unbekannte Wörter sind im Reader markiert.
  */
-export function pickStoryVocabulary<T extends { folderId?: string }>(
+export function pickStoryVocabulary<T extends { folderId?: string } & Parameters<typeof seenOnly>[0][number]>(
   words: T[],
   folders: Folder[],
 ): T[] {
-  const active = activeOnly(words, folders)
-  return active.length > 0 ? active : words
+  return seenOnly(activeOnly(words, folders))
 }
 
 function parseModuleNumber(moduleRef: string | number | null | undefined): number | null {

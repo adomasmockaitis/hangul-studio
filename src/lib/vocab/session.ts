@@ -1,3 +1,4 @@
+import { isSeen } from '../seen'
 import { activeOnly } from '../folders'
 import { askable, cardOf, DIRS, gradeFrom, isDue, Rating, type AnswerInfo, type Dir, type Grade4 } from '../fsrs'
 import { resolveSelection, SMART, SMART_MAX, SMART_NEW, smartPick, type Pick, type Selection } from '../selection'
@@ -96,17 +97,19 @@ export function buildVocabSession(
   const now = opts.now ?? Date.now()
   const weakIds = opts.weakIds ?? new Set<string>()
 
-  const pool =
+  const fullPool =
     selection.mode === 'smart'
       ? activeOnly(words, folders).filter(askable)
       : resolveSelection(selection, words, folders, weakIds).filter(askable)
+  // Gesehen-Regel: abgefragt werden nur gesehene Wörter; ungesehene nur über „Neue Wörter lernen“
+  const pool = mode === 'new' ? fullPool : fullPool.filter(isSeen)
 
-  const dueCount = pool.filter((w) => !isWordNew(w) && isDue(w, now)).length
-  const newCount = pool.filter(isWordNew).length
+  const dueCount = fullPool.filter((w) => !isWordNew(w) && isDue(w, now)).length
+  const newCount = fullPool.filter((w) => !isSeen(w)).length
 
   if (mode === 'new') {
     const fresh = pool
-      .filter(isWordNew)
+      .filter((w) => !isSeen(w))
       .sort((a, b) => a.createdAt - b.createdAt)
       .slice(0, limit)
       .map<Pick>((word) => ({ word, dir: defaultDir(dir), reason: 'new' }))
@@ -152,8 +155,8 @@ export function countSelectionStats(
   let due = 0
   let fresh = 0
   for (const w of pool) {
-    if (isWordNew(w)) fresh++
-    else if (isDue(w, now)) due++
+    if (!isSeen(w)) fresh++
+    else if (!isWordNew(w) && isDue(w, now)) due++
   }
   return { total: pool.length, due, fresh }
 }

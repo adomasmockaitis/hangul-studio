@@ -1,3 +1,4 @@
+import { seenOnly } from '../../lib/seen'
 import { useMemo } from 'react'
 import { BookMarked, CheckCircle2, ChevronRight, KeyRound, SlidersHorizontal, Sparkles, Trash2 } from 'lucide-react'
 import { useToast } from '../../components/Toasts'
@@ -61,7 +62,7 @@ export function StoryHub({ onOpenStory, onOpenLibrary, onOpenGenerator }: StoryH
 
   const knownSet = useMemo(() => buildKnownWordSet(words), [words])
   const aiEntries = useMemo(() => getValidAiStories(stories), [stories])
-  const activeWords = useMemo(() => activeOnly(words, folders), [words, folders])
+  const activeWords = useMemo(() => seenOnly(activeOnly(words, folders)), [words, folders])
   const storyWords = useMemo(() => pickStoryVocabulary(words, folders), [words, folders])
   const suggestedLevel = useMemo(
     () => suggestStoryLevel(resolveCurrentModuleId(curriculum), activeWords.length),
@@ -92,7 +93,7 @@ export function StoryHub({ onOpenStory, onOpenLibrary, onOpenGenerator }: StoryH
 
   const nextStorySubtitle = useMemo(() => {
     if (activeWords.length > 0) {
-      return `Aus deinen aktiven Wörtern (${activeWords.length}) · Stufe ${suggestedLevel} · ca. 90 % bekannt`
+      return `Aus deinen gelernten Wörtern (${activeWords.length}) · Stufe ${suggestedLevel} · ca. 90 % bekannt`
     }
     if (storyWords.length > 0) {
       return `Aus deinen Wörtern (${storyWords.length}) · Stufe ${suggestedLevel} · ca. 90 % bekannt`

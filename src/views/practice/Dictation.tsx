@@ -25,9 +25,11 @@ export interface DictationProps {
   onExit: () => void
   initialSelection?: Selection
   autoStart?: boolean
+  /** Gesehen-Regel: Sprung zu „Neue Wörter lernen“, wenn noch nichts gelernt ist */
+  onLearnNew?: () => void
 }
 
-export function Dictation({ onExit, initialSelection = SMART, autoStart = false }: DictationProps) {
+export function Dictation({ onExit, onLearnNew, initialSelection = SMART, autoStart = false }: DictationProps) {
   const { words, folders, settings, updateSettings, activity, reviewLog, recordReview } = useApp()
 
   const palmGuard = useMemo(() => createPalmGuard(), [])
@@ -392,8 +394,9 @@ export function Dictation({ onExit, initialSelection = SMART, autoStart = false 
         ) : (
           <EmptyState
             icon={<Ear size={24} />}
-            title="Keine Wörter verfügbar"
-            description="Füge zuerst Wörter in dein Wörterbuch ein oder wähle einen anderen Ordner."
+            title="Noch keine gelernten Wörter"
+            description="Diktiert werden nur Wörter, die du schon einmal gelernt hast. Lerne zuerst ein paar neue Wörter oder wähle einen anderen Ordner."
+            action={onLearnNew ? <Button onClick={onLearnNew}>Neue Wörter lernen</Button> : undefined}
           />
         )}
       </Card>

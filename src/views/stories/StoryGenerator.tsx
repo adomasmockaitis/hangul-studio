@@ -1,3 +1,4 @@
+import { seenOnly } from '../../lib/seen'
 import { useMemo, useState } from 'react'
 import { AlertTriangle, ArrowLeft, FolderOpen, KeyRound, Sparkles } from 'lucide-react'
 import { Badge, Button, Card, PageHeader, SegmentedControl } from '../../components/ui'
@@ -63,7 +64,7 @@ export function StoryGenerator({ onBack, onCreated }: StoryGeneratorProps) {
   const [selectedFolders, setSelectedFolders] = useState<string[]>(initialSelection.selectedFolders)
   const [includeUnfoldered, setIncludeUnfoldered] = useState(initialSelection.includeUnfoldered)
   const [level, setLevel] = useState<1 | 2 | 3>(() =>
-    suggestStoryLevel(resolveCurrentModuleId(curriculum), activeOnly(words, folders).length),
+    suggestStoryLevel(resolveCurrentModuleId(curriculum), seenOnly(activeOnly(words, folders)).length),
   )
   const [topic, setTopic] = useState('')
 
@@ -83,7 +84,7 @@ export function StoryGenerator({ onBack, onCreated }: StoryGeneratorProps) {
 
   const selectedWords = useMemo(() => {
     if (useAllWords || (selectedFolders.length === 0 && !includeUnfoldered)) {
-      return words
+      return seenOnly(words)
     }
     const allowedFolders = new Set<string>()
     for (const fid of selectedFolders) {
@@ -94,7 +95,7 @@ export function StoryGenerator({ onBack, onCreated }: StoryGeneratorProps) {
         }
       }
     }
-    return words.filter((w) => {
+    return seenOnly(words).filter((w) => {
       const eff = effectiveFolder(w, folderIdSet)
       if (eff === null) return includeUnfoldered
       return allowedFolders.has(eff)
@@ -175,7 +176,7 @@ export function StoryGenerator({ onBack, onCreated }: StoryGeneratorProps) {
               Standardmäßig sind deine aktiven Ordner vorausgewählt.
             </p>
           </div>
-          <Badge tone="accent">{selectedWords.length} Wörter gewählt</Badge>
+          <Badge tone="accent">{selectedWords.length} gelernte Wörter gewählt</Badge>
         </div>
 
         <div className="flex flex-wrap gap-2">

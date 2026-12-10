@@ -2,6 +2,7 @@
  * Semantisches Lexikon für den A1-Kernwortschatz + konservative Klassifikation
  * von Nutzer-Wörtern aus aktiven Ordnern.
  */
+import { seenOnly } from '../seen'
 import { activeOnly } from '../folders'
 import type { Folder, WordItem } from '../../types'
 
@@ -810,7 +811,8 @@ function inferUserTraits(word: Pick<WordItem, 'korean' | 'german'>, cats: readon
  * Nutzer-Wörtern aus aktiven (nicht pausierten) Ordnern.
  */
 export function buildLexicon(words: readonly WordItem[] = [], folders: readonly Folder[] = []): Lexicon {
-  const active = activeOnly([...words], [...folders])
+  // Gesehen-Regel: nur Nutzer-Wörter, die schon einmal gelernt/abgefragt wurden
+  const active = seenOnly(activeOnly([...words], [...folders]))
   const entriesByKo = new Map<string, LexEntry>()
 
   for (const e of CORE_LEXICON) {

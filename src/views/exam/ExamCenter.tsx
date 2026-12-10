@@ -1,3 +1,4 @@
+import { seenOnly } from '../../lib/seen'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
@@ -122,7 +123,7 @@ export function ExamCenter() {
   const hasApiKey = Boolean(settings.geminiApiKey.trim())
 
   const activeVocab = useMemo(
-    () => activeOnly(words, folders).map((w) => ({ korean: w.korean, german: w.german })),
+    () => seenOnly(activeOnly(words, folders)).map((w) => ({ korean: w.korean, german: w.german })),
     [words, folders],
   )
 

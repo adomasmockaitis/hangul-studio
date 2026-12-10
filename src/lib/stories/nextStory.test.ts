@@ -26,26 +26,29 @@ describe('pickStoryVocabulary', () => {
     makeFolder('f-paused-child', 'Kapitel 2.1', 'f-paused', false),
   ]
 
+  const ST = { correctCount: 0, wrongCount: 0, lastReviewed: null, streak: 0, easeFactor: 2.5 }
+
   it('liefert nur aktive Wörter inkl. Wörtern ohne Ordner und schließt pausierte Ordner samt Unterordner aus', () => {
     const words = [
-      { id: '1', korean: '사과', folderId: 'f-active' },
-      { id: '2', korean: '우유', folderId: 'f-paused' },
-      { id: '3', korean: '빵', folderId: 'f-paused-child' },
-      { id: '4', korean: '물' },
+      { id: '1', korean: '사과', folderId: 'f-active', seenAt: 1, stats: ST },
+      { id: '2', korean: '우유', folderId: 'f-paused', seenAt: 1, stats: ST },
+      { id: '3', korean: '빵', folderId: 'f-paused-child', seenAt: 1, stats: ST },
+      { id: '4', korean: '물', seenAt: 1, stats: ST },
     ]
 
     const picked = pickStoryVocabulary(words, folders)
     expect(picked.map((w) => w.id)).toEqual(['1', '4'])
   })
 
-  it('fällt auf alle Wörter zurück, wenn keine aktiven Wörter vorhanden sind', () => {
+  it('nimmt nur gesehene Wörter (keine Mindestanzahl, kein Rückfall auf ungesehene)', () => {
     const words = [
-      { id: '1', korean: '우유', folderId: 'f-paused' },
-      { id: '2', korean: '빵', folderId: 'f-paused-child' },
+      { id: '1', korean: '우유', folderId: 'f-active', stats: ST },
+      { id: '2', korean: '빵', folderId: 'f-active', seenAt: 3, stats: ST },
+      { id: '3', korean: '물', stats: { ...ST, correctCount: 2, lastReviewed: 5, streak: 2 } },
     ]
 
-    const picked = pickStoryVocabulary(words, folders)
-    expect(picked).toEqual(words)
+    expect(pickStoryVocabulary(words, folders).map((w) => w.id)).toEqual(['2', '3'])
+    expect(pickStoryVocabulary([words[0]], folders)).toEqual([])
   })
 
   it('gibt bei leerer Wortliste ein leeres Array zurück', () => {

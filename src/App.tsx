@@ -16,6 +16,7 @@ import { navigate, parseLearnSection, useRoute, type MainTab, type Tab } from '.
 import { playSound } from './lib/sounds'
 import { useLandscapePhone } from './lib/useLandscape'
 import { shouldShowOnboarding } from './lib/onboarding'
+import { isFreshInstall, markReleaseSeen, needsDriveHint, releasePopup } from './lib/releases'
 
 const NAV: readonly { id: MainTab; label: string; icon: LucideIcon }[] = [
   { id: 'heute', label: 'Heute', icon: House },
@@ -26,6 +27,7 @@ const NAV: readonly { id: MainTab; label: string; icon: LucideIcon }[] = [
 ]
 
 const Today = lazy(() => import('./views/Today').then((m) => ({ default: m.Today })))
+const WhatsNew = lazy(() => import('./components/WhatsNew').then((m) => ({ default: m.WhatsNew })))
 const Onboarding = lazy(() => import('./components/Onboarding').then((m) => ({ default: m.Onboarding })))
 const Lab = lazy(() => import('./views/Lab').then((m) => ({ default: m.Lab })))
 const Learn = lazy(() => import('./views/Learn').then((m) => ({ default: m.Learn })))
@@ -41,6 +43,9 @@ export default function App() {
   const activeTest = useCurrentActiveTest()
   const [navKey, setNavKey] = useState(0)
   const [showOnboarding, setShowOnboarding] = useState(shouldShowOnboarding)
+  // Wer v1 kannte (oder Drive nutzte), sieht einmal „Neu in Hangul Studio“; ganz neue Nutzer nur das Onboarding
+  const [freshInstall] = useState(isFreshInstall)
+  const [whatsNew, setWhatsNew] = useState(() => releasePopup() !== null || needsDriveHint())
 
   const onLockedTab = isTabLockedByTest(tab, activeTest)
   useEffect(() => {
@@ -88,7 +93,15 @@ export default function App() {
   if (showOnboarding)
     return (
       <Suspense fallback={null}>
-        <Onboarding onDone={() => setShowOnboarding(false)} />
+        <Onboarding
+          onDone={() => {
+            if (freshInstall) {
+              markReleaseSeen()
+              setWhatsNew(false)
+            }
+            setShowOnboarding(false)
+          }}
+        />
       </Suspense>
     )
 
@@ -215,6 +228,11 @@ export default function App() {
           </div>
           </Suspense>
         </main>
+        {whatsNew && (
+          <Suspense fallback={null}>
+            <WhatsNew onClose={() => setWhatsNew(false)} />
+          </Suspense>
+        )}
       </div>
 
       {/* Mobile Tab-Leiste unten (Glas) */}

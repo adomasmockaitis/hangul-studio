@@ -10,6 +10,8 @@ import { AiAuthError } from '../aiRouter'
 import type { AudioPlayer } from './player'
 import { SCENARIOS } from '../../data/scenarios'
 
+const ST = { correctCount: 0, wrongCount: 0, lastReviewed: null, streak: 0, easeFactor: 2.5 }
+
 describe('mic: Downsampling & Pegel', () => {
   it('48 kHz → 16 kHz über Blockgrenzen hinweg', () => {
     const d = new Downsampler(48000, 16000)
@@ -417,11 +419,15 @@ describe('session', () => {
   })
 
   it('pickActiveWords: neueste, max. MAX_ACTIVE_WORDS, nur koreanisch, ohne Dubletten', () => {
-    const words = Array.from({ length: 80 }, (_, i) => ({ korean: `단어${i}`, createdAt: i }))
-    const picked = pickActiveWords([...words, { korean: 'abc', createdAt: 99 }, { korean: '단어79', createdAt: 0 }])
+    const words = Array.from({ length: 80 }, (_, i) => ({ korean: `단어${i}`, createdAt: i, seenAt: 1, stats: ST }))
+    const picked = pickActiveWords([...words, { korean: 'abc', createdAt: 99, seenAt: 1, stats: ST }, { korean: '단어79', createdAt: 0, seenAt: 1, stats: ST }])
     expect(picked).toHaveLength(MAX_ACTIVE_WORDS)
     expect(picked[0]).toBe('단어79')
     expect(new Set(picked).size).toBe(picked.length)
+  })
+
+  it('pickActiveWords: ungesehene Wörter (nie gelernt) fallen weg', () => {
+    expect(pickActiveWords([{ korean: '커피', createdAt: 1, stats: ST }, { korean: '물', createdAt: 2, seenAt: 5, stats: ST }])).toEqual(['물'])
   })
 
   it('pickActiveWords: nur Wörter aus aktiv gelernten Ordnern', () => {
@@ -431,10 +437,10 @@ describe('session', () => {
       { id: 'pc', name: 'Unterordner', parentId: 'p', createdAt: 0, updatedAt: 0 },
     ]
     const words = [
-      { korean: '커피', createdAt: 1, folderId: 'a' },
-      { korean: '학교', createdAt: 2, folderId: 'p' },
-      { korean: '병원', createdAt: 3, folderId: 'pc' },
-      { korean: '물', createdAt: 4 },
+      { korean: '커피', createdAt: 1, folderId: 'a', seenAt: 1, stats: ST },
+      { korean: '학교', createdAt: 2, folderId: 'p', seenAt: 1, stats: ST },
+      { korean: '병원', createdAt: 3, folderId: 'pc', seenAt: 1, stats: ST },
+      { korean: '물', createdAt: 4, seenAt: 1, stats: ST },
     ]
     expect(pickActiveWords(words, folders).sort()).toEqual(['물', '커피'].sort())
   })

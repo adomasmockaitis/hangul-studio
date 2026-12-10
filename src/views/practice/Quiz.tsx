@@ -42,6 +42,8 @@ export interface QuizProps {
   initialSelection?: Selection
   initialMode?: QuizMode
   autoStart?: boolean
+  /** Gesehen-Regel: Sprung zu „Neue Wörter lernen“, wenn noch nichts gelernt ist */
+  onLearnNew?: () => void
 }
 
 type QuizItem =
@@ -69,6 +71,7 @@ function shuffle<T>(arr: T[]): T[] {
 
 export function Quiz({
   onExit,
+  onLearnNew,
   initialSelection = SMART,
   initialMode = 'mixed',
   autoStart = false,
@@ -881,8 +884,9 @@ export function Quiz({
         ) : (
           <EmptyState
             icon={<Sparkles size={24} />}
-            title="Keine passenden Wörter"
-            description="Füge zuerst Wörter im Wörterbuch hinzu oder wähle einen anderen Ordner."
+            title="Noch keine gelernten Wörter"
+            description="Abgefragt werden nur Wörter, die du schon einmal gelernt hast. Lerne zuerst ein paar neue Wörter oder wähle einen anderen Ordner."
+            action={onLearnNew ? <Button onClick={onLearnNew}>Neue Wörter lernen</Button> : undefined}
           />
         )}
       </Card>

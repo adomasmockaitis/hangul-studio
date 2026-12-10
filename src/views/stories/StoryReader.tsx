@@ -1,3 +1,4 @@
+import { seenOnly } from '../../lib/seen'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -45,6 +46,12 @@ export function StoryReader({ story, isAi, onBack, onOpenLibrary, onDeleteAi }: 
   const confirm = useConfirm()
 
   const knownSet = useMemo(() => buildKnownWordSet(words), [words])
+  // Gesehen-Regel: blau = im Wörterbuch, aber noch nicht gelernt; orange = gar nicht im Wörterbuch
+  const seenSet = useMemo(() => buildKnownWordSet(seenOnly(words)), [words])
+  const notSeenVocabCount = useMemo(
+    () => story.vocab.filter((v) => !isKnownLemma(v.lemma || v.ko, seenSet)).length,
+    [story.vocab, seenSet],
+  )
   const completion = stories.completed[story.id]
   const alreadyPassed = isQuizPassed(completion)
 
@@ -319,11 +326,15 @@ export function StoryReader({ story, isAi, onBack, onOpenLibrary, onDeleteAi }: 
       {/* Lesefläche (optional bg-paper) */}
       <Card paper={settings.readerTint} className="space-y-3 transition-colors">
         <div className="flex items-center justify-between gap-2 text-xs text-label-2">
-          <span>
-            <span className="inline-block rounded bg-accent-soft px-1.5 py-0.5 font-medium text-accent">
-              Farbig markiert
-            </span>{' '}
-            = noch nicht in deinem Wörterbuch
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>
+              <span className="inline-block rounded bg-accent-soft px-1.5 py-0.5 font-medium text-accent">blau</span> = im
+              Wörterbuch, noch nicht gelernt
+            </span>
+            <span>
+              <span className="inline-block rounded bg-warning/15 px-1.5 py-0.5 font-medium text-warning">orange</span> = nicht
+              im Wörterbuch
+            </span>
           </span>
           {translationUnlocked && (
             <button
@@ -372,7 +383,8 @@ export function StoryReader({ story, isAi, onBack, onOpenLibrary, onDeleteAi }: 
                 <div className="min-w-0 flex-1">
                   <p className="font-ko flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-lg leading-relaxed text-label sm:text-xl" lang="ko">
                     {sentence.tokens.map((tok, tIdx) => {
-                      const unknown = !isKnownLemma(tok.lemma, knownSet)
+                      const inDict = isKnownLemma(tok.lemma, knownSet)
+                      const seenTok = isKnownLemma(tok.lemma, seenSet)
                       const isSelected = popover?.token === tok
                       return (
                         <span key={`${sIdx}-${tIdx}`} className="inline-flex items-baseline">
@@ -390,9 +402,11 @@ export function StoryReader({ story, isAi, onBack, onOpenLibrary, onDeleteAi }: 
                             className={`rounded-lg px-1 py-0.5 text-left transition hover:bg-fill-3 active:scale-[0.97] ${
                               isSelected
                                 ? 'bg-accent text-white'
-                                : unknown
-                                  ? 'bg-accent-soft/80 font-medium text-label underline decoration-accent/55 decoration-2 underline-offset-4'
-                                  : 'text-label'
+                                : seenTok
+                                  ? 'text-label'
+                                  : inDict
+                                    ? 'bg-accent-soft/80 font-medium text-label underline decoration-accent/55 decoration-2 underline-offset-4'
+                                    : 'bg-warning/15 font-medium text-label underline decoration-warning/60 decoration-2 underline-offset-4'
                             }`}
                           >
                             {tok.surface}
@@ -418,12 +432,12 @@ export function StoryReader({ story, isAi, onBack, onOpenLibrary, onDeleteAi }: 
           <div className="mb-2 flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-label">Vokabeln dieser Geschichte</h2>
             <span className="text-xs text-label-2">
-              {unknownVocab.length} von {story.vocab.length} neu
+              {notSeenVocabCount} von {story.vocab.length} neu
             </span>
           </div>
           <div className="flex flex-wrap gap-2">
             {story.vocab.map((v, i) => {
-              const known = isKnownLemma(v.lemma || v.ko, knownSet)
+              const known = isKnownLemma(v.lemma || v.ko, seenSet)
               return (
                 <button
                   key={`${v.lemma}-${i}`}

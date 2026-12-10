@@ -37,6 +37,7 @@ import {
   canAddSubfolder,
   chapterTagSuggestions,
   countWords,
+  descendantIds,
   effectiveFolder,
   folderPath,
   pausedFolderIds,
@@ -49,6 +50,7 @@ import { playSound } from '../lib/sounds'
 import { speakWord } from '../lib/speech'
 import { WEAK_FOLDER, WEAK_FOLDER_NAME, weakWordIds } from '../lib/srs'
 import { getItem, setItem } from '../lib/storage'
+import { isSeen } from '../lib/seen'
 import { useApp } from '../store'
 import { WORD_TYPE_LABELS, type Folder, type WordItem } from '../types'
 
@@ -76,6 +78,7 @@ export function Words() {
     moveWords,
     addTagToWords,
     convertChapterTags,
+    markWordsSeen,
   } = useApp()
   const confirm = useConfirm()
   const toast = useToast()
@@ -517,6 +520,47 @@ export function Words() {
                     label="Aktiv lernen"
                   />
                 </div>
+
+                {(() => {
+                  // Gesehen-Regel: nur gelernte Wörter kommen in Abfragen, Geschichten und Calls
+                  const ids = new Set(descendantIds(folders, current.id))
+                  const inFolder = words.filter((w) => w.folderId && ids.has(w.folderId))
+                  const unseen = inFolder.filter((w) => !isSeen(w))
+                  if (!inFolder.length) return null
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-surface-2/60 px-3.5 py-2.5">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-label">
+                          Gelernt: {inFolder.length - unseen.length} von {inFolder.length}
+                        </p>
+                        <p className="text-xs text-label-2">
+                          {unseen.length
+                            ? 'Abfragen, Geschichten und Calls nutzen nur gelernte Wörter. Neue kommen über „Neue Wörter lernen“ dazu.'
+                            : 'Alle Wörter dieses Ordners zählen als gelernt.'}
+                        </p>
+                      </div>
+                      {unseen.length > 0 && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={async () => {
+                            const ok = await confirm({
+                              title: 'Alle als gesehen markieren?',
+                              message: `${unseen.length} Wörter aus „${current.name}“ zählen dann als gelernt und kommen sofort in Quiz, Wiederholungen, Geschichten und Calls vor.`,
+                              confirmLabel: 'Als gesehen markieren',
+                              cancelLabel: 'Abbrechen',
+                            })
+                            if (!ok) return
+                            const n = markWordsSeen(unseen.map((w) => w.id))
+                            toast.show({ kind: 'success', title: `${n} Wörter als gesehen markiert` })
+                          }}
+                        >
+                          Alle als gesehen markieren
+                        </Button>
+                      )}
+                    </div>
+                  )
+                })()}
               </Card>
             )}
 

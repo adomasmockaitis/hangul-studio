@@ -49,6 +49,7 @@ export function PracticeHub({ onExit }: PracticeHubProps) {
         initialMode="review"
         autoStart={stats.due > 0}
         onExit={() => setActive(null)}
+        onLearnNew={() => setActive('learn')}
       />
     )
   }
@@ -59,6 +60,7 @@ export function PracticeHub({ onExit }: PracticeHubProps) {
         initialSelection={selection}
         initialMode="mixed"
         onExit={() => setActive(null)}
+        onLearnNew={() => setActive('learn')}
       />
     )
   }
@@ -68,6 +70,7 @@ export function PracticeHub({ onExit }: PracticeHubProps) {
       <Dictation
         initialSelection={selection}
         onExit={() => setActive(null)}
+        onLearnNew={() => setActive('learn')}
       />
     )
   }
@@ -104,7 +107,7 @@ export function PracticeHub({ onExit }: PracticeHubProps) {
       id: 'quiz' as const,
       title: 'Quiz',
       description: 'DE→KO schreiben/tippen, KO→DE Auswahl & optionaler Kontext-Modus.',
-      badge: `${stats.total} Wörter`,
+      badge: `${stats.total - stats.fresh} gelernte Wörter`,
       tone: 'neutral' as const,
       icon: Brain,
     },

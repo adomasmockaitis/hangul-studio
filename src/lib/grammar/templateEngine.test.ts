@@ -23,6 +23,7 @@ function makeWord(partial: Partial<WordItem> & Pick<WordItem, 'korean' | 'german
     createdAt: 1,
     stats: { correctCount: 0, wrongCount: 0, lastReviewed: null, streak: 0, easeFactor: 2.5 },
     ...(partial.folderId ? { folderId: partial.folderId } : {}),
+    ...(partial.seenAt ? { seenAt: partial.seenAt } : {}),
   }
 }
 
@@ -231,10 +232,11 @@ describe('templates & templateEngine – Umfang, Korrektheit und Cooldown', () =
     const pausedFolder: Folder = { id: 'f-paused', name: 'Pausiert', parentId: null, paused: true, createdAt: 1, updatedAt: 1 }
 
     const userWords: WordItem[] = [
-      makeWord({ korean: '자몽주스', german: 'Grapefruitsaft', wordType: 'noun', tags: ['#getränk'], folderId: 'f-active' }),
-      makeWord({ korean: '에스프레소', german: 'Espresso', wordType: 'noun', tags: ['#drink'], folderId: 'f-paused' }),
+      makeWord({ korean: '자몽주스', german: 'Grapefruitsaft', wordType: 'noun', tags: ['#getränk'], folderId: 'f-active', seenAt: 1 }),
+      makeWord({ korean: '에스프레소', german: 'Espresso', wordType: 'noun', tags: ['#drink'], folderId: 'f-paused', seenAt: 1 }),
       makeWord({ korean: '컵', german: 'Kaffeetasse', wordType: 'noun', tags: [], folderId: 'f-active' }),
-      makeWord({ korean: '만화책', german: 'Comicbuch', wordType: 'noun', tags: ['#buch'], folderId: 'f-active' }),
+      makeWord({ korean: '만화책', german: 'Comicbuch', wordType: 'noun', tags: ['#buch'], folderId: 'f-active', seenAt: 1 }),
+      makeWord({ korean: '오렌지주스', german: 'Orangensaft', wordType: 'noun', tags: ['#getränk'], folderId: 'f-active' }),
     ]
 
     // Konservative Klassifikation: Kaffeetasse darf NICHT fälschlich als drink eingestuft werden
@@ -247,6 +249,8 @@ describe('templates & templateEngine – Umfang, Korrektheit und Cooldown', () =
     expect(lex.byKo.has('만화책')).toBe(true)
     expect(lex.byKo.has('에스프레소')).toBe(false)
     expect(lex.byKo.has('컵')).toBe(false)
+    // Gesehen-Regel: nie gelernte Wörter kommen nicht in die Satz-Schablonen
+    expect(lex.byKo.has('오렌지주스')).toBe(false)
 
     const tasks = generateTasks({
       set: 'A',

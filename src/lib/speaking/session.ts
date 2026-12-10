@@ -3,6 +3,7 @@
  * Der Basis-Systemprompt kommt unverändert aus src/data/scenarios.ts (buildLiveSystemPrompt) und
  * wird hier nur um aktive Vokabeln und das Tempo ergänzt.
  */
+import { seenOnly } from '../seen'
 import { SCENARIOS, buildCustomScenario, type PolitenessLevel, type Scenario } from '../../data/scenarios'
 import type { Folder, WordItem } from '../../types'
 import { activeOnly } from '../folders'
@@ -40,7 +41,7 @@ export function openingInstruction(scenario: Scenario): string {
  */
 export function pickActiveWords(words: readonly WordLike[], folders: readonly Folder[] = []): string[] {
   const seen = new Set<string>()
-  return activeOnly([...words], [...folders])
+  return seenOnly(activeOnly([...words], [...folders]))
     .filter((w) => w.korean.trim() && w.korean.trim().length <= 8 && !/[A-Za-z]/.test(w.korean))
     .sort((a, b) => b.createdAt - a.createdAt)
     .map((w) => w.korean.trim())
@@ -48,7 +49,7 @@ export function pickActiveWords(words: readonly WordLike[], folders: readonly Fo
     .slice(0, MAX_ACTIVE_WORDS)
 }
 
-type WordLike = { korean: string; createdAt: number; folderId?: string }
+type WordLike = { korean: string; createdAt: number; folderId?: string } & Parameters<typeof seenOnly>[0][number]
 
 // ---------- freie Szenarien ----------
 

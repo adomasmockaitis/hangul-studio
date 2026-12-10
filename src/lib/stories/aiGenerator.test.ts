@@ -176,3 +176,35 @@ describe('saveAiStoryToProgress & deleteAiStoryFromProgress', () => {
     expect(prog.deletedAiStories['ai-10']).toBe(9999)
   })
 })
+
+describe('i+1: mindestens 3 neue Wörter (Gesehen-Regel)', () => {
+  const allVocabKnown = () => SAMPLE_STORY.vocab.map((v) => ({ korean: v.lemma || v.ko, german: 'x', wordType: 'noun' as const }))
+
+  it('zählt nur vocab-Einträge, die nicht in der gelernten Liste stehen', async () => {
+    const { countNewVocab } = await import('./aiGenerator')
+    expect(countNewVocab(SAMPLE_STORY, [])).toBe(new Set(SAMPLE_STORY.vocab.map((v) => v.lemma || v.ko)).size)
+    expect(countNewVocab(SAMPLE_STORY, allVocabKnown())).toBe(0)
+  })
+
+  it('lässt bei zu wenigen neuen Wörtern einmal nachbessern', async () => {
+    const jsonMock = vi
+      .fn()
+      .mockResolvedValueOnce({ model: 'm', ms: 1, data: SAMPLE_STORY })
+      .mockResolvedValueOnce({ model: 'm', ms: 1, data: SAMPLE_STORY })
+    const res = await generateAiStory({ words: allVocabKnown(), level: 1 }, { router: { json: jsonMock } })
+    expect(jsonMock).toHaveBeenCalledTimes(2)
+    expect(String(jsonMock.mock.calls[1][1][0].text)).toContain('neue Wörter')
+    // Nachbesserung bringt wieder keine neuen Wörter → Geschichte wird trotzdem geliefert statt Fehler
+    expect(res.story.sentences.length).toBeGreaterThan(0)
+  })
+
+  it('liefert die erste Fassung, wenn die Nachbesserung fehlschlägt', async () => {
+    const jsonMock = vi
+      .fn()
+      .mockResolvedValueOnce({ model: 'm', ms: 1, data: SAMPLE_STORY })
+      .mockRejectedValueOnce(new AiUnavailableError('heavyReasoning', []))
+    const res = await generateAiStory({ words: allVocabKnown(), level: 1 }, { router: { json: jsonMock } })
+    expect(res.repaired).toBe(false)
+    expect(res.story.vocab).toEqual(SAMPLE_STORY.vocab)
+  })
+})

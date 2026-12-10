@@ -182,12 +182,23 @@ export function buildDailyWorkout(input: DailyWorkoutInput): DailyWorkoutPlan {
             subtitle:
               vocabSession.dueCount > 0
                 ? `${Math.min(DAILY_VOCAB_LIMIT, vocabSession.dueCount)} fällige Karten im aktiven Abruf üben`
-                : `${cappedPicks} neue Karten kennenlernen`,
+                : `${cappedPicks} gelernte Wörter wiederholen`,
             estimatedMin: 5,
             route: '/lernen/frei/vokabeln',
             meta: `${cappedPicks} Karten`,
           }
-        : {
+        : vocabSession.newCount > 0
+          ? {
+              // Gesehen-Regel: nichts Gelerntes fällig → neue Wörter über „Neue Wörter lernen“ einführen
+              id: 'workout-vocab',
+              kind: 'vocab',
+              title: 'Neue Wörter lernen',
+              subtitle: `${Math.min(3, vocabSession.newCount)} neue Wörter in 3 Stufen kennenlernen`,
+              estimatedMin: 5,
+              route: '/lernen/frei/vokabeln',
+              meta: `${vocabSession.newCount} noch nicht gelernt`,
+            }
+          : {
             id: 'workout-vocab',
             kind: 'vocab',
             title: 'Vokabel-Auffrischung',

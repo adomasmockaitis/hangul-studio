@@ -1,3 +1,4 @@
+import { isSeen } from './lib/seen'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { aiRouter } from './lib/aiRouter'
 import { resetLiveSession, setSyncTexts } from './lib/audio/voice'
@@ -184,6 +185,8 @@ interface Ctx {
   addWord: (w: Omit<WordItem, 'id' | 'createdAt' | 'stats'>) => void
   addWords: (ws: WordItem[]) => number
   updateWord: (id: string, patch: Partial<WordItem>) => void
+  /** Gesehen-Regel: Wörter von Hand als „schon gesehen“ markieren (gibt die Anzahl geänderter Wörter zurück) */
+  markWordsSeen: (ids: readonly string[]) => number
   deleteWord: (id: string) => void
   recordReview: (id: string, correct: boolean, fsrs?: { dir: Dir; grade: Grade4 }) => void
   reviseReview: (id: string, nowCorrect: boolean) => void
@@ -407,6 +410,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const updateWord: Ctx['updateWord'] = useCallback((id, patch) => {
     setWords((ws) => ws.map((w) => (w.id === id ? { ...w, ...patch, updatedAt: stamp() } : w)))
+  }, [])
+
+  const markWordsSeen: Ctx['markWordsSeen'] = useCallback((ids) => {
+    const want = new Set(ids)
+    const todo = wordsRef.current.filter((w) => want.has(w.id) && !isSeen(w)).length
+    if (!todo) return 0
+    const now = stamp()
+    setWords((ws) => ws.map((w) => (want.has(w.id) && !isSeen(w) ? { ...w, seenAt: now, updatedAt: now } : w)))
+    return todo
   }, [])
 
   const deleteWord = useCallback((id: string) => {
@@ -768,6 +780,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addWord,
       addWords,
       updateWord,
+      markWordsSeen,
       deleteWord,
       recordReview,
       reviseReview,
@@ -812,6 +825,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addWord,
       addWords,
       updateWord,
+      markWordsSeen,
       deleteWord,
       recordReview,
       reviseReview,

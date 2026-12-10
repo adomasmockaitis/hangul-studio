@@ -111,7 +111,9 @@ export function smartPick(words: WordItem[], dir: Dir | 'both', size: number = S
       const item = { p: { word: w, dir: d, reason: reason ?? undefined }, score, ok: !!reason }
       if (!best || (item.ok && !best.ok) || (item.ok === best.ok && item.score > best.score)) best = item
     }
-    if (isNew) fresh.push({ word: w, dir: dirs[Math.floor(Math.random() * dirs.length)], reason: 'new' })
+    // Von Hand als gesehen markiert, aber noch nie abgefragt: wie ein fälliges Wort behandeln (nicht auf maxNew begrenzt)
+    if (isNew && w.seenAt) ready.push({ p: { word: w, dir: dirs[Math.floor(Math.random() * dirs.length)], reason: 'new' }, score: 0.2 })
+    else if (isNew) fresh.push({ word: w, dir: dirs[Math.floor(Math.random() * dirs.length)], reason: 'new' })
     else if (best?.ok) ready.push(best)
   }
   ready.sort((a, b) => b.score - a.score)

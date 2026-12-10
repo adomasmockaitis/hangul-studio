@@ -4,6 +4,7 @@ import { MAX_AI_STORIES, type SavedAiStory, type StoryProgress, type WordItem } 
 import { AiAuthError, AiUnavailableError, aiRouter, stripJsonFence, type GenerateOptions, type GenerateResult, type GeminiPart } from '../aiRouter'
 import type { AiProfile } from '../aiModels'
 import { stamp } from '../clock'
+import { normalizeKorean } from '../hangul'
 
 export interface StoryAiClient {
   json<T>(
@@ -205,6 +206,27 @@ export function buildStoryPrompt(input: GenerateStoryInput): { system: string; u
   return { system, user }
 }
 
+/** Mindestzahl neu eingeführter Wörter (nicht in der gelieferten, gelernten Wortliste) pro Geschichte. */
+export const MIN_NEW_WORDS = 3
+
+/** Zählt die Einträge in `vocab`, die NICHT in der Liste der gelernten Wörter stehen (i+1-Anteil). */
+export function countNewVocab(story: Pick<Story, 'vocab'>, knownWords: readonly Pick<WordItem, 'korean'>[]): number {
+  const known = new Set(knownWords.map((w) => normalizeKorean(w.korean)).filter(Boolean))
+  const seen = new Set<string>()
+  let n = 0
+  for (const v of story.vocab) {
+    const key = normalizeKorean(v.lemma || v.ko)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    if (!known.has(key)) n++
+  }
+  return n
+}
+
+function newWordsError(n: number): string {
+  return `Die Geschichte führt nur ${n} neue Wörter ein. Führe 3–5 Wörter ein, die NICHT in der gelieferten Wortliste stehen, verwende sie im Text und nimm GENAU diese neuen Wörter in "vocab" auf (bekannte Wörter nicht in "vocab").`
+}
+
 /** Erstellt den genau einmaligen Reparatur-Prompt anhand konkreter Schema-/Validierungsfehler. */
 export function buildRepairPrompt(rawJson: string, errors: string[]): string {
   const snippet = rawJson.length > 6000 ? `${rawJson.slice(0, 6000)}…` : rawJson
@@ -337,6 +359,8 @@ export async function generateAiStory(
   let firstModel = ''
   let firstErrors: string[] = []
   let firstRawText = ''
+  // Strukturell gültige erste Fassung, falls nur neue Wörter fehlten (Rückfall, wenn die Nachbesserung scheitert)
+  let firstStory: Story | null = null
 
   try {
     const res = await router.json<unknown>('heavyReasoning', [{ text: user }], STORY_RESPONSE_SCHEMA, {
@@ -349,10 +373,16 @@ export async function generateAiStory(
     firstModel = res.model
     const parsed = parseAndValidateStory(firstRaw, fallbackMeta)
     if (parsed.ok) {
-      return { story: parsed.story, model: res.model, repaired: false }
+      // i+1 erzwingen: zu wenige neue Wörter → einmal nachbessern lassen
+      const newCount = countNewVocab(parsed.story, input.words)
+      if (newCount >= MIN_NEW_WORDS) return { story: parsed.story, model: res.model, repaired: false }
+      firstErrors = [newWordsError(newCount)]
+      firstRawText = JSON.stringify(parsed.story)
+      firstStory = parsed.story
+    } else {
+      firstErrors = parsed.errors
+      firstRawText = parsed.rawText
     }
-    firstErrors = parsed.errors
-    firstRawText = parsed.rawText
   } catch (e) {
     if (opts.signal?.aborted) throw e
     if (e instanceof AiAuthError) {
@@ -386,14 +416,17 @@ export async function generateAiStory(
     })
     const reparsed = parseAndValidateStory(repairedRes.data, fallbackMeta)
     if (reparsed.ok) {
+      // Auch wenn die Nachbesserung wieder zu wenige neue Wörter bringt: lieber lesen als scheitern
       return { story: reparsed.story, model: repairedRes.model || firstModel, repaired: true }
     }
+    if (firstStory) return { story: firstStory, model: firstModel, repaired: false }
     throw new StoryGenerationError(
       'Die KI-Antwort entsprach auch nach einem Korrekturversuch nicht dem Geschichten-Format. Bitte versuche es erneut.',
       reparsed.errors,
     )
   } catch (e) {
     if (opts.signal?.aborted) throw e
+    if (firstStory) return { story: firstStory, model: firstModel, repaired: false }
     if (e instanceof StoryGenerationError) throw e
     if (e instanceof AiAuthError) {
       throw new StoryGenerationError('Kein gültiger Gemini-API-Key hinterlegt. Bitte prüfe deinen Key unter Einstellungen → KI & Modelle.')

@@ -40,6 +40,8 @@ export interface WordItem {
   examples?: Example[]
   /** FSRS-Wiederholungsplanung je Richtung (deko = Deutsch→Koreanisch, kode = Koreanisch→Deutsch) */
   srs?: { deko?: import('./lib/fsrs').SrsCard; kode?: import('./lib/fsrs').SrsCard }
+  /** Von Hand als „schon gesehen“ markiert (zählt wie einmal gelernt, siehe lib/seen.ts) */
+  seenAt?: number
 }
 
 /** Beispielsatz zu einem Wort */
