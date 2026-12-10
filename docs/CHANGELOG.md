@@ -72,3 +72,14 @@ Chronologisches Protokoll aller Änderungen nach Phase/Datum.
 - Haupt-Bundle von 1,46 MB auf 336 KB reduziert.
 - Qualitäts-Gate Stand: `npm run typecheck` 0 Fehler, `npm test` 828/828 grün (48 Dateien), `npm run build` ok.
 - Barrierefreiheits-Review noch offen.
+
+## 2026-12-04 – Sync-Fix und Sprechen/Geschichten (`d0e5920`, `9700abc`)
+- Sync-Endlosschleife behoben (instabiler Partikel-Fingerprint; zwei offene Fenster schaukelten sich im Sekundentakt hoch).
+- „Nächste Geschichte“ aus aktiven Ordnern mit automatischer Stufe; Aussprache-Coach erzwingt Hangul; Szenario-Call langsam als Standard und nur mit aktivem Wortschatz.
+
+## 2026-12-10 – Gesehen-Regel und Go-Live (`71e38aa`, `281eccf`, `ac8b518`)
+- Gesehen-Regel (`src/lib/seen.ts`): Abfragen, Workout, Klausur, Beugung, Satz-Schablonen, KI-Geschichten und Call nur mit gelernten Wörtern; Ordner-Button „Alle als gesehen markieren“; Reader blau/orange.
+- KI-Geschichten: mindestens 3 neue Wörter (eine Nachbesserung).
+- „Neu in Hangul Studio“-Fenster (`releases.ts`, `WhatsNew.tsx`) mit 2.0-Eintrag und Hinweis für frühere Drive-Nutzer; `CLAUDE.md` für v2.
+- Deploy-Workflow; v1 ins private `hangul-studio-v1-archive` gesichert; v2 per Merge-Commit ins öffentliche `hangul-studio` – live unter hangul.adomas-mockaitis.de.
+- Gate: typecheck 0 Fehler, 857/857 Tests, Build ok (auch in der CI).

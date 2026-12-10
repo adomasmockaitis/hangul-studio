@@ -7,6 +7,12 @@ Kompaktes Übergabe-Log. Neueste Einträge oben im Abschnitt „Aktueller Stand�
 - **Phase:** 0–8 umgesetzt, Phase 9 teilweise.
 - **Blocker:** keine.
 
+## Stand 10.12.2026 – live
+
+- **Live** unter hangul.adomas-mockaitis.de (Repo `hangul-studio`, öffentlich). v1 gesichert im privaten `hangul-studio-v1-archive` (Tag `v1-final`). `hangul-studio-v2` auf GitHub archiviert; lokales Repo zeigt auf `hangul-studio`.
+- **Neu seit 04.12.:** Sync-Schleife behoben, Gesehen-Regel, i+1 mit mind. 3 neuen Wörtern, „Nächste Geschichte“, Coach nur Hangul, langsamer Call mit aktivem Wortschatz, „Neu in Hangul Studio“-Fenster.
+- **Offen:** Mikrofon-Test Coach/Call; Geräte-Test iPhone/iPad mit Stift (9.2); echtes v1-Backup (9.1); Barrierefreiheits-Review (9.3); Schnelltest-Gold-Regel bestätigen.
+
 ## Statusbericht Tageslauf 04.12.2026 (Phasen 2–9)
 
 **Erledigt (04.12.2026, ca. 06:40–08:00, autonom):** Phase 2 (Design-System, 5-Tab-Shell, ExerciseShell, HangulCanvas v2, 2-Set-Tastatur), Phase 3 (Wörterbuch inkl. Scanner, Starter-Pakete, Hygiene; 3-Stufen-Vokabellernen, Quiz, Diktat), Phase 4 (Hangul-Werkstatt), Phase 5 (Morphologie-/Partikel-Engine, 136 Satz-Schablonen mit 48-h-Cooldown, Grammatik-Labor, Fehlersuche, Beugungs-Trainer), Phase 6 (18 Geschichten, Klick-Reader, Lernbibliothek, KI-Generator), Phase 7 (Aussprache-Coach, Szenario-Calls Live API + Push-to-Talk), Phase 8 (Kurs-Pfad, Heute-Dashboard, Klausur-Simulation, Onboarding, Labor), Phase 9.3 (Code-Splitting: Haupt-Bundle 1,46 MB → 336 KB).
